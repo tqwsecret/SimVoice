@@ -1,0 +1,308 @@
+#!/usr/bin/env bash
+# SimVoice 节点一键部署（加入现有集群）
+#
+# 目标：朋友拿一台干净的 Ubuntu 22.04+ / Debian 12+，一条命令跑起来。
+#       全程**不出现任何账号/密码/Token**。
+#       节点只跑 Asterisk + node_sync.py，端点/分机/凭据全部由主控推。
+#
+# 用法：
+#   sudo bash tools/node_install.sh xdnode@voip.example.com us3
+#
+# 参数 1（必填）：主控的 SSH 地址，node_sync.py 会通过它拉状态/推录音
+# 参数 2（可选）：节点名，默认 hostname 或 "node-N"
+#
+# 跑出来只给朋友看两样东西：
+#   1) 节点公钥 → 朋友复制发给你（主控侧）
+#   2) 部署状态 → "OK / 成功"
+#
+# 主控侧收到公钥后：
+#   1) 把公钥加到主控 node_sync 账户的 ~/.ssh/authorized_keys
+#   2) site_config.json 加 voice_route + web_server 条目
+#   3) 跑 configure.py render（或直接编辑 config.local.jsonc）
+#   → 节点等 15 秒自动连上来，端点/凭据/策略全部自动同步
+#
+set -euo pipefail
+
+# ---- 颜色输出 ----
+info()    { printf "\033[34m[INFO]\033[0m %s\n" "$*"; }
+ok()      { printf "\033[32m[ OK ]\033[0m %s\n" "$*"; }
+warn()    { printf "\033[33m[WARN]\033[0m %s\n" "$*"; }
+err()     { printf "\033[31m[FAIL]\033[0m %s\n" "$*" >&2; }
+die()     { err "$*"; exit 1; }
+
+# ---- 参数 ----
+[ "$(id -u)" = "0" ] || die "请用 root 运行：sudo -i 然后再跑此脚本"
+[ $# -ge 1 ] || {
+  echo "用法：$0 <主控SSH地址> [节点名]"
+  echo "  例：$0 xdnode@voip.example.com us3"
+  exit 2
+}
+MASTER_SSH="$1"
+NODE_NAME="${2:-$(hostname)-node}"
+
+. /etc/os-release
+case "$ID" in
+  ubuntu) VERSION_OK="$([ "$VERSION_ID" = "22.04" ] || [ "$VERSION_ID" = "24.04" ] && echo yes || echo no)" ;;
+  debian) VERSION_OK="$([ "$VERSION_ID" = "12" ] && echo yes || echo no)" ;;
+  *) VERSION_OK="no" ;;
+esac
+[ "$VERSION_OK" = "yes" ] || die "只支持 Ubuntu 22.04/24.04 和 Debian 12；当前是 $PRETTY_NAME"
+
+PUBLIC_IP="$(curl -4 -sS https://api.ipify.org || curl -4 -sS https://ifconfig.me || true)"
+
+info "=== SimVoice 节点部署 ==="
+info "主控 SSH   : $MASTER_SSH"
+info "节点名     : $NODE_NAME"
+info "公网 IP    : ${PUBLIC_IP:-未知（节点也能工作，SDP 可能走 NAT）}"
+info "仓库       : https://github.com/tqwsecret/SimVoice"
+info "全程不生成任何账号/密码/Token，凭据全部由主控侧下发"
+echo
+
+# ---- 固定路径 ----
+APP_DIR=/opt/simvoice
+OPT_SIMVOICE="$APP_DIR/vps/opt-simvoice"
+NODE_KEY=/etc/simvoice-node/id_ed25519
+NODE_ROOT=/var/lib/simvoice-voice
+ASTERISK_CONF=/etc/asterisk
+
+# ---- 1. 装依赖 ----
+info "[1/7] 安装 Asterisk + 防火墙"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq \
+  asterisk asterisk-pjsip \
+  python3 python3-pip python3-venv \
+  curl git ufw sqlite3 procps iproute2 openssh-server \
+  >/dev/null
+
+# 防火墙
+ufw --force enable >/dev/null 2>&1 || true
+for port in 80/tcp 443/tcp 5060/udp 10000:10039/udp; do
+  ufw allow "$port" >/dev/null 2>&1 || true
+done
+ok "依赖装完，防火墙已放行"
+
+# ---- 2. 拉仓库 ----
+info "[2/7] 下载 SimVoice"
+if [ -d "$APP_DIR/.git" ]; then
+  git -C "$APP_DIR" pull -q
+else
+  rm -rf "$APP_DIR"
+  git clone --depth 1 https://github.com/tqwsecret/SimVoice.git "$APP_DIR"
+fi
+ok "仓库已就位 ($APP_DIR)"
+
+# ---- 3. 运行用户 + venv ----
+info "[3/7] 准备运行环境"
+id simvoice >/dev/null 2>&1 || useradd --system --home "$NODE_ROOT" --shell /usr/sbin/nologin simvoice
+mkdir -p "$NODE_ROOT" /run/simvoice /var/log/simvoice
+chown -R simvoice:simvoice "$NODE_ROOT"
+
+python3 -m venv /opt/simvoice-venv
+/opt/simvoice-venv/bin/pip install -q --upgrade pip
+ok "Python venv 就绪"
+
+# ---- 4. 节点 SSH key（只打印公钥，私钥留在机器上）----
+info "[4/7] 生成节点 SSH 密钥（用于 node_sync.py ↔ 主控）"
+mkdir -p "$(dirname "$NODE_KEY")"
+chmod 700 "$(dirname "$NODE_KEY")"
+if [ ! -f "$NODE_KEY" ]; then
+  ssh-keygen -t ed25519 -N "" -C "$NODE_NAME" -f "$NODE_KEY" -q
+  ok "SSH 密钥已生成（之前不存在，这是首次）"
+else
+  ok "SSH 密钥已存在，复用"
+fi
+# 私钥必须归 simvoice（服务以 simvoice 身份跑），否则 ssh 读不到私钥，会一直
+# "Permission denied" 却不在主控 auth.log 里留下可辨认的记录。
+chown -R simvoice:simvoice "$(dirname "$NODE_KEY")"
+chmod 700 "$(dirname "$NODE_KEY")"
+chmod 600 "$NODE_KEY"
+chmod 644 "$NODE_KEY.pub"
+PUB_KEY="$(cat "$NODE_KEY.pub")"
+
+# ---- 5. site_config.json（节点自己的最小配置）----
+info "[5/7] 生成 site_config.json"
+MASTER_HOST="${MASTER_SSH#*@}"   # xdnode@voip.example.com → voip.example.com
+cat > "$OPT_SIMVOICE/site_config.json" <<JSON
+{
+  "api_host": "$MASTER_HOST",
+  "voice_routes": {
+    "us1": "$MASTER_HOST",
+    "$NODE_NAME": "${PUBLIC_IP:-$MASTER_HOST}"
+  },
+  "web_servers": [
+    {"host": "${PUBLIC_IP:-$MASTER_HOST}", "ws_path": "/ws"}
+  ],
+  "retired_voice_hosts": [],
+  "privacy_email": "privacy@$MASTER_HOST",
+  "apns_topic": "node.$NODE_NAME",
+  "node_sync_ssh": "$MASTER_SSH",
+  "nginx_extension_conf": "",
+  "sip_port": 5060,
+  "stun_port": 3478
+}
+JSON
+chown simvoice:simvoice "$OPT_SIMVOICE/site_config.json"
+ok "site_config.json 已写好，node_sync_ssh=$MASTER_SSH"
+
+# ---- 6. Asterisk 最小基础配置 ----
+info "[6/7] 生成 Asterisk 基础配置（端点由主控推）"
+EXT_IP="${PUBLIC_IP:-$MASTER_HOST}"
+cat > "$ASTERISK_CONF/pjsip.conf" <<EOF
+; SimVoice 节点基础配置 —— 端点部分由 node_sync.py 从主控同步
+[global]
+type=global
+user_agent=SimVoice-Node-$NODE_NAME
+
+[transport-simvoice-udp]
+type=transport
+protocol=udp
+bind=0.0.0.0:5060
+external_signaling_address=$EXT_IP
+external_media_address=$EXT_IP
+local_net=127.0.0.1/32
+
+[transport-simvoice-ws]
+type=transport
+protocol=ws
+bind=0.0.0.0:8088
+external_signaling_address=$EXT_IP
+external_media_address=$EXT_IP
+local_net=127.0.0.1/32
+
+; 节点的端点配置由 node_sync.py 动态写入 simvoice-node-endpoints.conf
+#include "simvoice-node-endpoints.conf"
+EOF
+
+cat > "$ASTERISK_CONF/extensions.conf" <<'EOF'
+[from-device]
+; 节点的 dialplan 由主控下发，这里留空等覆盖
+EOF
+
+cat > "$ASTERISK_CONF/rtp.conf" <<'EOF'
+[general]
+rtpstart=10000
+rtpend=10039
+EOF
+
+cat > "$ASTERISK_CONF/http.conf" <<'EOF'
+[general]
+enabled=yes
+bindaddr=127.0.0.1
+bindport=8088
+prefix=
+EOF
+
+# 让 Asterisk 能读
+mkdir -p /run/asterisk /var/lib/asterisk/sounds 2>/dev/null || true
+chown -R asterisk:asterisk "$ASTERISK_CONF" 2>/dev/null || \
+  chown -R debian-asterisk:debian-asterisk "$ASTERISK_CONF" 2>/dev/null || true
+# 创建空的 endpoints.conf（node_sync.py 启动时会覆盖）
+: > "$ASTERISK_CONF/simvoice-node-endpoints.conf"
+chmod 644 "$ASTERISK_CONF/simvoice-node-endpoints.conf"
+ok "Asterisk 基础配置已生成（pjsip 端点由主控推）"
+
+# ---- 7. systemd：Asterisk + node_sync + 自动更新 ----
+info "[7/7] 注册 systemd 服务并启动"
+
+# simvoice-node-sync
+cat > /etc/systemd/system/simvoice-node-sync.service <<EOF
+[Unit]
+Description=SimVoice Node Sync (pull settings from master, push recordings)
+After=network-online.target asterisk.service
+Wants=network-online.target
+
+[Service]
+User=simvoice
+Group=simvoice
+WorkingDirectory=$OPT_SIMVOICE
+Environment=SIMVOICE_SITE_CONFIG=$OPT_SIMVOICE/site_config.json
+ExecStart=/opt/simvoice-venv/bin/python3 -u node_sync.py
+Restart=on-failure
+RestartSec=10
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# 自动更新/自动重启：直接复用 install_update_timer.sh，
+# 保证节点和主控用的是同一份逻辑（开机先更新 + 每 10 分钟同步）。
+systemctl daemon-reload
+systemctl enable --now asterisk >/dev/null
+systemctl enable --now simvoice-node-sync >/dev/null
+if [ -f "$APP_DIR/tools/install_update_timer.sh" ]; then
+  bash "$APP_DIR/tools/install_update_timer.sh" 10m >/dev/null 2>&1 \
+    && ok "自动更新已启用（开机先更新 + 每 10 分钟同步主控）" \
+    || warn "自动更新安装失败，稍后可重跑 /opt/simvoice/tools/install_update_timer.sh"
+else
+  warn "仓库里没有 tools/install_update_timer.sh，自动更新跳过"
+fi
+sleep 3
+
+# ---- 自检 ----
+echo
+info "=== 自检 ==="
+for svc in asterisk simvoice-node-sync; do
+  if systemctl is-active --quiet "$svc"; then
+    ok "systemd $svc active"
+  else
+    warn "systemd $svc 不活跃（等主控授权后会自动重试）"
+    systemctl status "$svc" --no-pager -l | head -5 || true
+  fi
+done
+ss -lunp 2>/dev/null | grep -q ':5060' && ok "SIP 5060/udp 监听" || warn "SIP 5060/udp 没监听"
+ss -lunp 2>/dev/null | grep -q ':10000' && ok "RTP 10000-10039/udp 范围已放行" || warn "RTP 端口范围检查无结果"
+[ -f "$NODE_KEY.pub" ] && ok "节点 SSH 公钥已就绪" || warn "公钥文件不存在"
+
+# ---- 最终输出（只有公钥 + 状态 + 下一步）----
+cat <<EOF
+
+======================================================================
+  SimVoice 节点部署完成！
+======================================================================
+
+节点名     : $NODE_NAME
+公网 IP    : ${PUBLIC_IP:-未检测到（可能走 NAT）}
+主控 SSH   : $MASTER_SSH
+
+系统状态
+  Asterisk        : $(systemctl is-active asterisk)
+  node_sync       : $(systemctl is-active simvoice-node-sync)
+  自动更新 timer  : $(systemctl is-active simvoice-update.timer 2>/dev/null || echo disabled)
+
+------ 把下面这行公钥复制发给主控（就是你） ------
+$PUB_KEY
+--------------------------------------------------
+
+======================================================================
+
+主控侧需要做 3 件事（你自己在主控机上跑）：
+
+  1. 把上面的公钥加入主控 node_sync 账户的 ~/.ssh/authorized_keys：
+       sudo -u xdnode mkdir -p /home/xdnode/.ssh
+       sudo -u xdnode chmod 700 /home/xdnode/.ssh
+       echo "（上面整行公钥）" | sudo -u xdnode tee -a /home/xdnode/.ssh/authorized_keys
+       sudo -u xdnode chmod 600 /home/xdnode/.ssh/authorized_keys
+
+  2. 在主控 config.local.jsonc 里加这个节点，然后 render：
+       "nodes.$NODE_NAME": {
+         "host": "${PUBLIC_IP:-主控host}",
+         "ssh": "root@${PUBLIC_IP:-主控host}",
+         "tls_domain": "${PUBLIC_IP:-主控host}"
+       }
+       然后：python3 tools/configure.py render
+       （或直接编辑主控 site_config.json，加 voice_routes / web_servers）
+
+  3. 等 15 秒，节点自动连上来，端点/凭据/策略全部同步。
+
+  （主控以后每次更新也会自动联动触发这个节点的 git pull + 重启）
+
+如果要手工测连通：
+  在节点上跑：/opt/simvoice-venv/bin/python3 -c "import node_sync; node_sync.sync_state()"
+
+======================================================================
+EOF
+exit 0

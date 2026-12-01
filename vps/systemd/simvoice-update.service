@@ -1,0 +1,19 @@
+# SimVoice 自动更新 —— oneshot 执行 quick_update.sh
+# 由 simvoice-update.timer 定时触发，也可以手动 systemctl start simvoice-update
+# Exit 0 = 已是最新 或 成功更新并重启
+# Exit 42 = 有通话，只 pull 没重启（timer 下次会再试）
+# Exit 1/2 = 严重错误（pull 失败 / 角色识别失败），timer 也会继续触发
+[Unit]
+Description=SimVoice auto-update (git pull + restart)
+After=network-online.target asterisk.service simvoice.service simvoice-node-sync.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# 跑 quick_update.sh；脚本自己写 /var/log/simvoice/update.log，journal 里也会留痕
+ExecStart=/bin/bash /opt/simvoice/tools/quick_update.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=simvoice-update
+# 给足时间：git pull + 重启 simvoice + 可能 ssh 触发节点（每个节点最多 10s 超时）
+TimeoutStartSec=5min

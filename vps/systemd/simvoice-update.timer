@@ -1,0 +1,20 @@
+# SimVoice 自动更新定时器
+# 默认每 6 小时跑一次，加 RandomizedDelaySec 避免同批服务器同时触发
+# 改频率：systemctl edit simvoice-update.timer，改 OnCalendar 后 daemon-reload + reset-failed
+#
+# 可选 cron 风格：
+#   OnCalendar=daily                          # 每天 00:00
+#   OnCalendar=*-*-* 00/6:00:00               # 每 6 小时
+#   OnCalendar=*-*-* 00/2:00:00               # 每 2 小时（测试期推荐）
+[Unit]
+Description=Run SimVoice auto-update every 6 hours
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*-*-* 00/6:00:00
+RandomizedDelaySec=3min
+Persistent=true
+Unit=simvoice-update.service
+
+[Install]
+WantedBy=timers.target

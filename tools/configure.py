@@ -81,7 +81,10 @@ def site_json(config):
     return dict(
         api_host=config["api"]["host"],
         voice_routes={name: node["host"] for name, node in nodes.items()},
-        web_servers=[dict(host=node["host"], ws_path=node["ws_path"]) for node in nodes.values()],
+        # "web": false 的节点（只跑 App/SIP、没配 nginx + 证书）不进网页版列表，
+        # 否则网页会列出一个 wss 连不上的服务器。
+        web_servers=[dict(host=node["host"], ws_path=node["ws_path"])
+                     for node in nodes.values() if node.get("web", True)],
         retired_voice_hosts=config["retired_voice_hosts"],
         privacy_email=config["site"]["privacy_email"],
         apns_topic=config["ios"]["bundle_id"],
