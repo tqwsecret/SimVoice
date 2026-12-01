@@ -1,0 +1,7 @@
+[Unit]
+Description=Hourly SimVoice recording retention
+[Timer]
+OnCalendar=hourly
+Persistent=true
+[Install]
+WantedBy=timers.target

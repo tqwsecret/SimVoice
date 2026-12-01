@@ -1,0 +1,27 @@
+#!/bin/bash
+# 飞牛应用的启动和停止。路径用系统提供的环境变量，不写死。
+PID="$TRIM_PKGVAR/bridge.pid"
+running() { [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null; }
+case "$1" in
+    start)
+        running && exit 0
+        modprobe cdc_acm 2>/dev/null
+        if ! command -v python3 >/dev/null; then
+            echo "没有找到 Python 3，请先安装。" > "$TRIM_TEMP_LOGFILE"
+            exit 1
+        fi
+        nohup python3 "$TRIM_APPDEST/simvoice_bridge.py" >> "$TRIM_PKGVAR/bridge.log" 2>&1 &
+        echo $! > "$PID"
+        exit 0
+        ;;
+    stop)
+        running && kill "$(cat "$PID")"
+        rm -f "$PID"
+        exit 0
+        ;;
+    status)
+        running && exit 0
+        exit 3
+        ;;
+    *) exit 1 ;;
+esac

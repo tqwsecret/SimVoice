@@ -1,0 +1,12 @@
+[Unit]
+Description=Remove expired SimVoice recordings
+[Service]
+Type=oneshot
+User=simvoice
+Group=simvoice
+SupplementaryGroups=asterisk
+WorkingDirectory=/opt/simvoice
+ExecStart=/usr/bin/python3 -c "import voice_storage; voice_storage.cleanup('/var/lib/simvoice-voice')"
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/simvoice-voice

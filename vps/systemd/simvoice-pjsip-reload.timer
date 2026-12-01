@@ -1,0 +1,11 @@
+# 补偿：重载失败（Asterisk 暂时不可用等）或 .path 漏了事件时，最多 5 分钟后再试。
+[Unit]
+Description=Retry PJSIP reload for SimVoice endpoint configs
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Unit=simvoice-pjsip-reload.service
+
+[Install]
+WantedBy=timers.target

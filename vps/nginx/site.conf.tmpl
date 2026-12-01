@@ -1,0 +1,106 @@
+server {
+    listen 80;
+    listen [::]:80;
+    server_name {{api.host}};
+    root {{api.web_root}};
+    location /.well-known/acme-challenge/ { root {{api.web_root}}; }
+    location /v1/ { return 301 https://$host$request_uri; }
+    location / { return 301 https://$host$request_uri; }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name {{api.host}};
+    root {{api.web_root}};
+    ssl_certificate {{api.tls_cert_dir}}/fullchain.pem;
+    ssl_certificate_key {{api.tls_cert_dir}}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    location = /v1/device/link {
+    proxy_pass http://127.0.0.1:8788;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_read_timeout 3700s;
+    proxy_send_timeout 3700s;
+    proxy_buffering off;
+    access_log /www/wwwlogs/simvoice-api.log simvoice_api;
+    error_log /www/wwwlogs/simvoice-api.error.log warn;
+}
+
+location = /v1/device/poll {
+    client_max_body_size 16k;
+    client_body_timeout 15s;
+    proxy_pass http://127.0.0.1:8787;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header Connection "";
+    proxy_read_timeout 75s;
+    proxy_cache off;
+    access_log /www/wwwlogs/simvoice-api.log simvoice_api;
+    error_log /www/wwwlogs/simvoice-api.error.log warn;
+}
+
+location ^~ /v1/ {
+        client_max_body_size 16k;
+        client_body_timeout 15s;
+        proxy_pass http://127.0.0.1:8787;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header Connection "";
+        proxy_read_timeout 30s;
+        proxy_cache off;
+        access_log /www/wwwlogs/simvoice-api.log simvoice_api;
+        error_log /www/wwwlogs/simvoice-api.error.log warn;
+    }
+
+    # 网页版 WebRTC：浏览器连 wss://{{api.host}}/ws，由 nginx 终止 TLS 后
+    # 反代到 Asterisk 内置 HTTP 服务（只监听 127.0.0.1:{{ports.asterisk_ws}}）。
+    location = /ws {
+        proxy_pass http://127.0.0.1:{{ports.asterisk_ws}}/ws;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_buffering off;
+        access_log off;
+    }
+
+    # US2 语音节点：通过本机 SSH 隧道（127.0.0.1:{{ports.us2_ws_tunnel}}）转给 US2 的 Asterisk WS。
+    location = /ws-us2 {
+        proxy_pass http://127.0.0.1:{{ports.us2_ws_tunnel}}/ws;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_buffering off;
+        access_log off;
+    }
+
+    # 香港（hk）语音节点：通过本机 SSH 隧道（127.0.0.1:{{ports.hk_ws_tunnel}}）转给 香港的 Asterisk WS。
+    location = /ws-hk {
+        proxy_pass http://127.0.0.1:{{ports.hk_ws_tunnel}}/ws;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_buffering off;
+        access_log off;
+    }
+
+    # 根路径直接打开网页版；静态资源不加长缓存，发版后刷新即可生效。
+    location / {
+        try_files $uri $uri/ /index.html;
+        # 网页版更新频繁：禁止缓存，避免用户继续跑旧脚本。
+        add_header Cache-Control "no-store";
+    }
+}

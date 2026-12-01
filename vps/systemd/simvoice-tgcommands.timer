@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the SimVoice Telegram command poller every 10 seconds
+
+[Timer]
+OnBootSec=45
+OnUnitActiveSec=10
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

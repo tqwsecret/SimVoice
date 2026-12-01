@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<title>SimVoice</title>
+<link rel="icon" href="brandmark.png">
+<link rel="apple-touch-icon" href="brandmark.png">
+<link rel="stylesheet" href="app.css?v=20261130a">
+</head>
+<body>
+<div id="login-view" hidden></div>
+
+<div id="shell" hidden>
+  <div id="main-column">
+    <header class="nav" id="nav">
+      <div class="nav-side"><button id="gear-btn" class="nav-icon" type="button" aria-label="设置"></button></div>
+      <div class="nav-center"><button id="picker-btn" class="sim-picker" type="button" hidden></button></div>
+      <div class="nav-side right"><button id="action-btn" class="nav-icon" type="button" hidden></button></div>
+    </header>
+    <main class="panes">
+      <section id="pane-messages" class="pane">
+        <h1 class="large-title">短信</h1>
+        <div id="messages-notice"></div>
+        <div id="messages-list" class="plain-list"></div>
+      </section>
+      <section id="pane-calls" class="pane">
+        <h1 class="large-title">通话</h1>
+        <div class="segment-wrap"><div id="calls-scope" class="segment">
+          <button type="button" data-scope="all" class="on">所有通话</button>
+          <button type="button" data-scope="missed">未接来电</button>
+        </div></div>
+        <div id="calls-list" class="plain-list"></div>
+      </section>
+      <section id="pane-dial" class="pane dial-pane">
+        <div class="dial-wrap">
+          <div id="dial-number" class="dial-number"></div>
+          <div id="keypad" class="keypad"></div>
+          <div class="dial-actions">
+            <span></span>
+            <button id="call-btn" class="dial-call" type="button" aria-label="拨号"></button>
+            <button id="delete-btn" class="dial-delete" type="button" aria-label="删除一位"></button>
+          </div>
+          <p id="dial-notice" class="dial-notice"></p>
+        </div>
+      </section>
+      <section id="pane-contacts" class="pane">
+        <h1 class="large-title">通讯录</h1>
+        <div id="contacts-list" class="plain-list"></div>
+      </section>
+      <section id="pane-voice" class="pane">
+        <h1 class="large-title">语音</h1>
+        <div id="voice-notice"></div>
+        <div id="voice-list" class="plain-list"></div>
+      </section>
+    </main>
+  </div>
+  <section id="detail" class="detail"></section>
+  <nav id="tabbar" class="tabbar"></nav>
+</div>
+
+<div id="sheets"></div>
+<div id="menu-layer" hidden></div>
+<div id="alert-layer" hidden></div>
+
+<!-- 通话界面：和 App 的 ActiveCallView 同一布局 -->
+<div id="call-overlay" class="call-overlay hidden" role="dialog" aria-modal="true">
+  <div class="call-inner">
+    <div class="call-head">
+      <p id="call-state" class="call-state"></p>
+      <h2 id="call-name" class="call-name"></h2>
+      <p id="call-number" class="call-number"></p>
+      <p id="call-media" hidden></p>
+    </div>
+    <div id="call-keypad-wrap" class="call-keypad-wrap" hidden>
+      <div id="call-digits" class="call-digits">&nbsp;</div>
+      <div id="call-keypad" class="call-keypad"></div>
+    </div>
+    <div class="call-bottom">
+      <div id="incoming-actions" class="call-incoming">
+        <button id="reject-btn" class="call-control" type="button"><span class="solid red" data-icon="phoneDown"></span><small>拒接</small></button>
+        <button id="answer-btn" class="call-control" type="button"><span class="solid accent" data-icon="phoneFill"></span><small>接听</small></button>
+      </div>
+      <div id="active-actions" class="call-active" hidden>
+        <button id="mute-btn" class="call-control" type="button"><span class="glass" data-icon="mic"></span><small>静音</small></button>
+        <button id="hangup-btn" class="call-control" type="button"><span class="solid red" data-icon="phoneDown"></span><small>挂断</small></button>
+        <button id="keypad-btn" class="call-control" type="button"><span class="glass" data-icon="grid"></span><small>键盘</small></button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<audio id="remote-audio" autoplay playsinline></audio>
+<audio id="voice-audio" preload="none"></audio>
+<div id="toast" class="toast" hidden></div>
+
+<script src="vendor/JsSIP.bundle.js?v=20261106d"></script>
+<script src="app.js?v=20261130a"></script>
+</body>
+</html>

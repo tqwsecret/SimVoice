@@ -1,0 +1,19 @@
+[Unit]
+Description=SimVoice SMS API
+After=network.target
+[Service]
+User=simvoice
+Group=simvoice
+WorkingDirectory=/var/lib/simvoice
+EnvironmentFile=/etc/simvoice.env
+ExecStart=/usr/bin/python3 /opt/simvoice/server.py
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/simvoice
+[Install]
+WantedBy=multi-user.target

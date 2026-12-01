@@ -1,0 +1,28 @@
+[Unit]
+Description=Send queued SimVoice Telegram notifications
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# 【N1/C2 2026-11-02】发送前必须读主库（/var/lib/simvoice/sms.sqlite3，0600 属 simvoice）
+# 复核 token 归属与账户状态；副本 voice 库无权确认新鲜度。与 simvoice-tgcommands 保持一致。
+# voice 库缓存仍需写入（ReadWritePaths 保留 /var/lib/simvoice）。
+User=simvoice
+Group=simvoice
+WorkingDirectory=/opt/simvoice
+EnvironmentFile=/etc/simvoice-telegram.env
+# 【转写 APNs 2026-10-31】发送器还要给手机推「转写完成」，需要 APNs 密钥配置。
+EnvironmentFile=-/etc/simvoice.env
+Environment=SIMVOICE_VOICE_ROOT=/var/lib/simvoice-voice
+ExecStart=/usr/bin/python3 /opt/simvoice/tg_notify.py
+UMask=0007
+Nice=19
+MemoryMax=96M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/simvoice
+# Network is granted here on purpose: the transcription worker is network-denied.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

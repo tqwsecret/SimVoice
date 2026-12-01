@@ -1,0 +1,9 @@
+; SimVoice —— Asterisk 内置 HTTP 服务
+;
+; 只为本机 nginx 的 /ws 反向代理提供 WebSocket；绑定 127.0.0.1，公网访问不到。
+; 不要改成 0.0.0.0：{{ports.asterisk_ws}} 会直接暴露到公网。
+[general]
+servername=Asterisk
+enabled=yes
+bindaddr=127.0.0.1
+bindport={{ports.asterisk_ws}}

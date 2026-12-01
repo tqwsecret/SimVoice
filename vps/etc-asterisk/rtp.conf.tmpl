@@ -1,0 +1,8 @@
+[general]
+rtpstart=10000
+rtpend=10039
+; WebRTC 网页通话必须开 ICE：全局 no 会让 endpoint 的 ice_support 失效，媒体会连不上。
+icesupport=yes
+; 用 US1 自己的 STUN 服务；不填会让 ICE 在发 STUN 时报 Invalid argument。
+stunaddr={{nodes.us1.host}}:{{ports.stun}}
+strictrtp=yes

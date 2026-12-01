@@ -1,0 +1,22 @@
+name: sanity
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Python 语法检查
+        run: python -m compileall -q vps/opt-simvoice tools bridge/src
+      - name: Shell 语法检查
+        run: |
+          for f in tools/*.sh bridge/src/install/*.sh bridge/src/packaging/*/*.sh; do
+            echo "check $f"
+            bash -n "$f"
+          done

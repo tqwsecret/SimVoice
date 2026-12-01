@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  隐私清单：上架 App Store 必需（缺失会在上传时报 ITMS-91053）。
+  申报依据（2026-11-13 核对，通话引擎已从 Linphone 换成 WebRTC）：
+  - UserDefaults：App 自己保存登录邮箱、选中的 SIM、已通知记录等 → CA92.1
+  - 文件时间戳：App 用 attributesOfItem 看调试日志大小，只访问 App 自己容器里的文件 → C617.1
+  WebRTC.framework 自带 PrivacyInfo.xcprivacy，申报它自己用到的接口。
+  不做跟踪，不接广告。收集的数据类型在 App Store Connect 的隐私标签里如实填写。
+-->
+<plist version="1.0">
+<dict>
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>CA92.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>C617.1</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

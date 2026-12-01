@@ -1,0 +1,8 @@
+[Unit]
+Description=Queue completed recordings for local transcription
+[Timer]
+OnBootSec=30
+OnUnitInactiveSec=30
+AccuracySec=5
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,12 @@
+# 主控渲染的 SIP 端点配置（/var/lib/simvoice/asterisk/simvoice-*.conf）一变就重载 pjsip。
+# 主控服务开着 NoNewPrivileges，自己用 sudo 重载会被挡住（2026-11 账号 2 的网页端点就因此一直没生效）；
+# 改由这个 root 的 path 单元代劳，主控服务的加固不用放松。失败重试见 .timer，确认见 pjsip_reload.sh。
+[Unit]
+Description=Reload PJSIP when SimVoice endpoint configs change
+
+[Path]
+PathModified=/var/lib/simvoice/asterisk
+Unit=simvoice-pjsip-reload.service
+
+[Install]
+WantedBy=multi-user.target

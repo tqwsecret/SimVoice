@@ -1,0 +1,51 @@
+# 真实配置和生成文件
+config/config.local.jsonc
+config/config.local.*.bak
+config/*.local.*
+app/ios/Config.generated.xcconfig
+build/
+air/*/config.lua
+air/*/config.lua.*.bak
+bridge/bin/
+bridge/dist/
+bridge/src/packaging/windows/bin/
+bridge/src/packaging/windows/obj/
+bridge/src/packaging/macos/dist/
+
+# 私有资料和本机文件
+doc/private/
+private/
+Backups/
+.screenshots/
+.trae/
+.trae-html-share-packages/
+.claude/
+__pycache__/
+*.pyc
+*.sqlite3*
+DerivedData/
+xcuserdata/
+.DS_Store
+*.xcuserstate
+*.ipa
+*.dSYM
+*.log
+
+# 不随源码分发的第三方/二进制文件
+air/*.soc
+tools/Luatools.app/
+tools/firmware-dtmf-patch/
+vps/answering/*.wav
+*.exe
+*.dmg
+*.spk
+
+# 本机部署配置
+site.txt
+site_config.json
+.env
+.env.*
+udp_targets.local.txt
+udp_result_*.txt
+udp_probe_*.txt
+node_modules/

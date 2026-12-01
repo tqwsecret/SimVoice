@@ -1,0 +1,92 @@
+// SimVoice 统一配置模板。
+// 复制成 config/config.local.jsonc 后填写；真实配置不进 git。
+// 改完运行：python3 tools/configure.py render
+// 格式：JSON，只支持“整行 //”注释。
+{
+  "site": {
+    "name": "SimVoice",
+    // 隐私政策里显示的邮箱
+    "privacy_email": "privacy@example.test",
+    // App 和服务器只接受这个后缀的语音节点
+    "route_domain_suffix": ".example.test",
+    // 老版 App 存过的地址，启动时迁移到 api.host；没有就留空
+    "legacy_app_host": ""
+  },
+  "api": {
+    // 主控的 HTTPS 域名，App、网页、板子都连它
+    "host": "voip.example.test",
+    "admin_ssh": "root@voip.example.test",
+    "check_ssh": "root@voip.example.test",
+    "web_root": "/www/wwwroot/voip.example.test",
+    "tls_cert_dir": "/etc/letsencrypt/live/voip.example.test",
+    "nginx_extension_conf": "www/server/panel/vhost/nginx/extension/example.test/simvoice-api.conf",
+    "database": "/var/lib/simvoice/sms.sqlite3",
+    "firmware_dir": "/var/lib/simvoice/firmware"
+  },
+  "ports": {
+    "sip": 5080,
+    "stun": 3478,
+    "asterisk_ws": 8088,
+    "us2_ws_tunnel": 18088,
+    "hk_ws_tunnel": 18089
+  },
+  // us1 是主控，其余（us2、hk…）是语音节点；第一个必须是 us1
+  "nodes": {
+    "us1": {
+      "host": "voip.example.test",
+      "public_ip": "198.51.100.10",
+      "ssh": "root@voip.example.test",
+      "ws_path": "/ws"
+    },
+    "us2": {
+      "host": "node2.example.test",
+      "public_ip": "198.51.100.20",
+      "ssh": "root@node2.example.test",
+      "ws_path": "/ws-us2"
+    },
+    "hk": {
+      "host": "node3.example.test",
+      "public_ip": "198.51.100.30",
+      "ssh": "root@node3.example.test",
+      "ws_path": "/ws-hk"
+    }
+  },
+  // 已停用的语音地址：数据库里残留时，启动会迁回 us1
+  "retired_voice_hosts": ["retired.example.test", "198.51.100.40"],
+  // 语音节点同步设置时登录主控用的账号
+  "node_sync_ssh": "xdnode@voip.example.test",
+  "ios": {
+    "bundle_id": "org.example.simvoice",
+    // 后台静音音频保活（来电实时进来）。App Store 不允许，上架构建必须是 false；自用 / Ad Hoc 可开
+    "background_keepalive": false,
+    "team_id": ""
+  },
+  "bridge": {
+    "macos_bundle_id": "org.example.simvoicebridge"
+  },
+  // lua 里的内容会生成 air/ 下对应文件夹的 config.lua（文件夹和板型见 tools/configure.py 的 BOARD_FOLDERS）
+  "boards": {
+    "canada": {
+      "device": 1,
+      "scripts": "780-canada",
+      "model": "Air780EHN",
+      "dtmf_core": false,
+      "soc": "LuatOS-SoC_V2054_Air780EHN_13.soc",
+      "lua": {}
+    },
+    "china": {
+      "device": 2,
+      "scripts": "780-china",
+      "model": "Air780EHV",
+      "dtmf_core": true,
+      "soc": "LuatOS-SoC_V2054_Air780EHV_13_DTMF.soc",
+      "lua": {}
+    }
+  },
+  // 服务器 env 文件内容，会生成到 build/vps/env/<节点>/
+  // 键是文件名，例如 "simvoice.env": {"SIMVOICE_TURN_SECRET": "..."}
+  "server_env": {
+    "us1": {},
+    "us2": {}
+  }
+}

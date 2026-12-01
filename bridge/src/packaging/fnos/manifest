@@ -1,0 +1,11 @@
+appname=SimVoiceBridge
+version=1.0.0
+display_name=SimVoice Bridge
+desc=让 USB 连接的 SimVoice 网关使用这台 NAS 的网络。
+source=thirdparty
+platform=all
+maintainer=SimVoice
+os_min_version=1.2.0
+ctl_stop=true
+checkport=false
+disable_authorization_path=true

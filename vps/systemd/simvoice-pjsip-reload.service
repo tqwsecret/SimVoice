@@ -1,0 +1,9 @@
+# 主控渲染的 SIP 端点配置生效：由 .path（配置目录变化）和 .timer（每 5 分钟补偿）触发。
+# 见 /opt/simvoice/pjsip_reload.sh：只有 Asterisk 回了成功才记时间戳，主控据此确认「已应用」。
+[Unit]
+Description=Reload PJSIP for SimVoice endpoint configs
+After=asterisk.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/simvoice/pjsip_reload.sh

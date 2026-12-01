@@ -1,0 +1,14 @@
+; SimVoice —— US2 语音节点的网页版 WebRTC SIP 传输
+;
+; US2 没有对外 nginx，也不动 Caddy。Asterisk 内置 HTTP 只监听 127.0.0.1:{{ports.asterisk_ws}}，
+; 由 US1 的 nginx 通过 SSH 隧道反代：wss://{{api.host}}/ws-us2 → 127.0.0.1:{{ports.us2_ws_tunnel}} → US2:{{ports.asterisk_ws}}。
+[transport-simvoice-ws]
+type=transport
+protocol=ws
+; 只能写 0.0.0.0：Asterisk 会用这里的地址绑定 RTP，写 127.0.0.1 会让网页通话收发不了公网包、没有声音。
+; {{ports.asterisk_ws}} 的实际监听由 http.conf 决定（127.0.0.1），这里不会把它暴露到公网。
+bind=0.0.0.0:{{ports.asterisk_ws}}
+external_signaling_address={{nodes.us2.public_ip}}
+external_media_address={{nodes.us2.public_ip}}
+local_net=127.0.0.1/32
+allow_reload=yes

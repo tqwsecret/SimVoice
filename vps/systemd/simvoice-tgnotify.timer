@@ -1,0 +1,8 @@
+[Unit]
+Description=Send queued SimVoice Telegram notifications
+[Timer]
+OnBootSec=60
+OnUnitInactiveSec=5
+AccuracySec=1
+[Install]
+WantedBy=timers.target

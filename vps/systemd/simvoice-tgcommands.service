@@ -1,0 +1,20 @@
+[Unit]
+Description=Queue Telegram SMS commands for the gateway (only while the device cannot reach Telegram)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=simvoice
+Group=simvoice
+WorkingDirectory=/opt/simvoice
+EnvironmentFile=/etc/simvoice.env
+EnvironmentFile=/etc/simvoice-telegram.env
+ExecStart=/usr/bin/python3 /opt/simvoice/tg_commands.py
+RestrictAddressFamilies=AF_INET AF_INET6
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/simvoice
+MemoryMax=96M
