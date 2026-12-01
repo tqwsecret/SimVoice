@@ -6,6 +6,11 @@
 #       节点只跑 Asterisk + node_sync.py，端点/分机/凭据全部由主控推。
 #
 # 用法：
+#   # 主控已经生成好带 token 的命令时（推荐，全自动，含注册公钥）
+#   curl -fsSL .../tools/node_install.sh | sudo bash -s -- \
+#     --enroll https://<主控域名>/v1/node/enroll --token <token> --name us3
+#
+#   # 老用法（只部署，最后打印公钥让人手工加）
 #   sudo bash tools/node_install.sh xdnode@voip.example.com us3
 #
 # 参数 1（必填）：主控的 SSH 地址，node_sync.py 会通过它拉状态/推录音
@@ -32,13 +37,28 @@ die()     { err "$*"; exit 1; }
 
 # ---- 参数 ----
 [ "$(id -u)" = "0" ] || die "请用 root 运行：sudo -i 然后再跑此脚本"
-[ $# -ge 1 ] || {
-  echo "用法：$0 <主控SSH地址> [节点名]"
-  echo "  例：$0 xdnode@voip.example.com us3"
+MASTER_SSH=""; ENROLL_URL=""; ENROLL_TOKEN=""; NODE_NAME=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --master) MASTER_SSH="${2:-}"; shift 2 ;;
+    --enroll) ENROLL_URL="${2:-}"; shift 2 ;;
+    --token)  ENROLL_TOKEN="${2:-}"; shift 2 ;;
+    --name)   NODE_NAME="${2:-}"; shift 2 ;;
+    -*) die "未知参数：$1" ;;
+    *) if [ -z "$MASTER_SSH" ]; then MASTER_SSH="$1"; else NODE_NAME="${NODE_NAME:-$1}"; fi; shift ;;
+  esac
+done
+# 只给 --enroll 时，主控 SSH 地址从注册地址里取（默认 xdnode@）
+if [ -z "$MASTER_SSH" ] && [ -n "$ENROLL_URL" ]; then
+  _h="${ENROLL_URL#*://}"; _h="${_h%%/*}"
+  MASTER_SSH="xdnode@$_h"
+fi
+[ -n "$MASTER_SSH" ] || {
+  echo "用法：$0 --enroll https://<主控域名>/v1/node/enroll --token <token> [--name 节点名]"
+  echo "  或：$0 <主控SSH地址> [节点名]"
   exit 2
 }
-MASTER_SSH="$1"
-NODE_NAME="${2:-$(hostname)-node}"
+NODE_NAME="${NODE_NAME:-$(hostname)-node}"
 
 . /etc/os-release
 case "$ID" in
@@ -119,6 +139,28 @@ chmod 700 "$(dirname "$NODE_KEY")"
 chmod 600 "$NODE_KEY"
 chmod 644 "$NODE_KEY.pub"
 PUB_KEY="$(cat "$NODE_KEY.pub")"
+
+# ---- 4.5 自动注册：把公钥交给主控，无需人工复制 ----
+ENROLLED=0
+if [ -n "$ENROLL_URL" ] && [ -n "$ENROLL_TOKEN" ]; then
+  info "自动注册到主控（$ENROLL_URL）"
+  PAYLOAD="$(python3 - "$ENROLL_TOKEN" "$PUB_KEY" "$NODE_NAME" <<'PY'
+import json, sys
+print(json.dumps({'token': sys.argv[1], 'key': sys.argv[2], 'name': sys.argv[3]}))
+PY
+)"
+  if RESP="$(curl -fsS --max-time 25 -X POST "$ENROLL_URL" \
+        -H 'Content-Type: application/json' --data "$PAYLOAD" 2>&1)"; then
+    if printf '%s' "$RESP" | grep -q '"ok": *true'; then
+      ENROLLED=1
+      ok "已自动注册到主控，主控侧无需任何操作"
+    else
+      warn "主控返回：$RESP"
+    fi
+  else
+    warn "自动注册失败：$RESP"
+  fi
+fi
 
 # ---- 5. site_config.json（节点自己的最小配置）----
 info "[5/7] 生成 site_config.json"
@@ -230,15 +272,25 @@ EOF
 
 # 自动更新/自动重启：直接复用 install_update_timer.sh，
 # 保证节点和主控用的是同一份逻辑（开机先更新 + 每 10 分钟同步）。
+# 本地仓库还是旧版、没有这两个脚本时，从主控站点补下载（不依赖 GitHub 是否已推送）。
 systemctl daemon-reload
 systemctl enable --now asterisk >/dev/null
 systemctl enable --now simvoice-node-sync >/dev/null
+if [ ! -f "$APP_DIR/tools/install_update_timer.sh" ] && [ -n "$ENROLL_URL" ]; then
+  _base="https://$(printf '%s' "$ENROLL_URL" | sed -E 's#^https?://([^/]+).*#\1#')/n"
+  mkdir -p "$APP_DIR/tools"
+  for f in install_update_timer.sh quick_update.sh; do
+    curl -fsS --max-time 20 -o "$APP_DIR/tools/$f" "$_base/$f" 2>/dev/null \
+      && chmod 755 "$APP_DIR/tools/$f" \
+      || warn "从主控补下载 $f 失败"
+  done
+fi
 if [ -f "$APP_DIR/tools/install_update_timer.sh" ]; then
   bash "$APP_DIR/tools/install_update_timer.sh" 10m >/dev/null 2>&1 \
     && ok "自动更新已启用（开机先更新 + 每 10 分钟同步主控）" \
     || warn "自动更新安装失败，稍后可重跑 /opt/simvoice/tools/install_update_timer.sh"
 else
-  warn "仓库里没有 tools/install_update_timer.sh，自动更新跳过"
+  warn "缺少 tools/install_update_timer.sh，自动更新跳过"
 fi
 sleep 3
 
@@ -257,52 +309,54 @@ ss -lunp 2>/dev/null | grep -q ':5060' && ok "SIP 5060/udp 监听" || warn "SIP 
 ss -lunp 2>/dev/null | grep -q ':10000' && ok "RTP 10000-10039/udp 范围已放行" || warn "RTP 端口范围检查无结果"
 [ -f "$NODE_KEY.pub" ] && ok "节点 SSH 公钥已就绪" || warn "公钥文件不存在"
 
-# ---- 最终输出（只有公钥 + 状态 + 下一步）----
+# ---- 最终输出 ----
+if [ "$ENROLLED" = "1" ]; then
 cat <<EOF
 
 ======================================================================
-  SimVoice 节点部署完成！
+  SimVoice 节点部署完成，已自动注册到主控
 ======================================================================
 
 节点名     : $NODE_NAME
 公网 IP    : ${PUBLIC_IP:-未检测到（可能走 NAT）}
-主控 SSH   : $MASTER_SSH
+主控       : $MASTER_SSH
 
 系统状态
   Asterisk        : $(systemctl is-active asterisk)
   node_sync       : $(systemctl is-active simvoice-node-sync)
   自动更新 timer  : $(systemctl is-active simvoice-update.timer 2>/dev/null || echo disabled)
+  开机自动更新    : $(systemctl is-enabled simvoice-boot-update.service 2>/dev/null || echo disabled)
 
------- 把下面这行公钥复制发给主控（就是你） ------
-$PUB_KEY
---------------------------------------------------
-
-======================================================================
-
-主控侧需要做 3 件事（你自己在主控机上跑）：
-
-  1. 把上面的公钥加入主控 node_sync 账户的 ~/.ssh/authorized_keys：
-       sudo -u xdnode mkdir -p /home/xdnode/.ssh
-       sudo -u xdnode chmod 700 /home/xdnode/.ssh
-       echo "（上面整行公钥）" | sudo -u xdnode tee -a /home/xdnode/.ssh/authorized_keys
-       sudo -u xdnode chmod 600 /home/xdnode/.ssh/authorized_keys
-
-  2. 在主控 config.local.jsonc 里加这个节点，然后 render：
-       "nodes.$NODE_NAME": {
-         "host": "${PUBLIC_IP:-主控host}",
-         "ssh": "root@${PUBLIC_IP:-主控host}",
-         "tls_domain": "${PUBLIC_IP:-主控host}"
-       }
-       然后：python3 tools/configure.py render
-       （或直接编辑主控 site_config.json，加 voice_routes / web_servers）
-
-  3. 等 15 秒，节点自动连上来，端点/凭据/策略全部同步。
-
-  （主控以后每次更新也会自动联动触发这个节点的 git pull + 重启）
-
-如果要手工测连通：
-  在节点上跑：/opt/simvoice-venv/bin/python3 -c "import node_sync; node_sync.sync_state()"
+不需要做任何事：主控已经把公钥加好，15 秒内节点自动连上，
+端点 / 凭据 / 策略全部由主控下发；以后主控改代码，这台机器会自动更新并重启。
 
 ======================================================================
 EOF
+else
+cat <<EOF
+
+======================================================================
+  SimVoice 节点部署完成（未自动注册）
+======================================================================
+
+节点名     : $NODE_NAME
+公网 IP    : ${PUBLIC_IP:-未检测到（可能走 NAT）}
+主控       : $MASTER_SSH
+
+系统状态
+  Asterisk        : $(systemctl is-active asterisk)
+  node_sync       : $(systemctl is-active simvoice-node-sync)
+  自动更新 timer  : $(systemctl is-active simvoice-update.timer 2>/dev/null || echo disabled)
+  开机自动更新    : $(systemctl is-enabled simvoice-boot-update.service 2>/dev/null || echo disabled)
+
+------ 把下面这行公钥发给主控 ------
+$PUB_KEY
+------------------------------------
+
+（想免掉这一步：在主控上跑 sudo bash tools/enroll_node.sh <主控域名> $NODE_NAME
+  会直接给出带一次性 token 的一条命令，对方重跑即可自动注册。）
+
+======================================================================
+EOF
+fi
 exit 0

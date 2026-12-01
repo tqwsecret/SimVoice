@@ -1,0 +1,17 @@
+[Unit]
+Description=SimVoice node enrollment (one-time token, localhost only)
+After=network.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/python3 /opt/simvoice/node_enroll.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
