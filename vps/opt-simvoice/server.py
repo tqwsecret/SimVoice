@@ -2908,11 +2908,12 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                 self.reply(403, {"error": "只有管理员能用"}); return False
             return True
 
-        def owns_device(self, db, device_id, read=False):
+        def owns_device(self, db, device_id, strict=False):
             """普通账号只能看、只能用自己名下的设备；别人的设备一律按「不存在」处理，不泄露存在性。
-            管理员（用户 2026-11-30 定）：别人的设备**只能看**（read=True 的查询接口：日志、上网方式、
-            静音状态、通话设置），不能用它发短信、改设置、rebind 等任何写操作。"""
-            if read and self.user_role == "admin":
+            管理员（用户 2026-12-01 定）：所有设备都能看、能管（短信、日志、切线路、测速、设置、升级、重启等），
+            **只有「用别人的卡发短信」不行**。发短信、转让、判断「是不是机主本人」这几处传 strict=True，
+            按真实归属判断。"""
+            if not strict and self.user_role == "admin":
                 return bool(db.execute("SELECT 1 FROM device WHERE id=?", (int(device_id),)).fetchone())
             return bool(db.execute("SELECT 1 FROM device WHERE id=? AND owner_id=?",
                                    (int(device_id), self.user_id)).fetchone())
@@ -3209,13 +3210,15 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                         if after < 0: raise ValueError()
                     except ValueError:
                         self.reply(400, {"error": "游标无效"}); return
+                    # 管理员看所有账户的短信（用户 2026-12-01 定；未认领设备的无主短信仍不给管理员）；普通账号只看自己的。
+                    is_admin = self.user_role == "admin"
                     rows = db.execute("SELECT c.seq,c.id FROM changes c JOIN messages m ON m.id=c.id "
-                                      "WHERE m.owner_id=? AND c.seq>? ORDER BY c.seq LIMIT 200",
-                                      (self.user_id, after)).fetchall()
+                                      "WHERE (m.owner_id=? OR (? AND m.owner_id IS NOT NULL)) AND c.seq>? ORDER BY c.seq LIMIT 200",
+                                      (self.user_id, int(is_admin), after)).fetchall()
                     items = []
                     for r in rows:
-                        found = db.execute("SELECT * FROM messages WHERE id=? AND owner_id=?",
-                                           (r["id"], self.user_id)).fetchone()
+                        found = db.execute("SELECT * FROM messages WHERE id=? AND (owner_id=? OR (? AND owner_id IS NOT NULL))",
+                                           (r["id"], self.user_id, int(is_admin))).fetchone()
                         if not found:
                             continue
                         item = dict(found)
@@ -3314,8 +3317,9 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                 elif self.path == "/v1/voice/account":
                     self.voice_account(db)
                 elif self.path == "/v1/messages":
-                    rows = db.execute("SELECT * FROM messages WHERE owner_id=? AND deleted_at IS NULL "
-                                      "ORDER BY created_at DESC LIMIT 200", (self.user_id,))
+                    rows = db.execute("SELECT * FROM messages WHERE (owner_id=? OR (? AND owner_id IS NOT NULL)) AND deleted_at IS NULL "
+                                      "ORDER BY created_at DESC LIMIT 200",
+                                      (self.user_id, int(self.user_role == "admin")))
                     self.reply(200, [{k: v for k, v in dict(row).items() if k != "deleted_at"} for row in rows])
                 elif self.path == "/v1/messages/trash":
                     # 短信回收站：删除时间新的在前；30 天后自动彻底删除。
@@ -3336,7 +3340,7 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                 elif re.fullmatch(r"/v1/devices/([0-9]{1,9})/logs(\?.*)?", self.path):
                     # 诊断日志：新的在前；?before=<id> 翻页，?level=W 只看警告和错误。
                     target = int(urlsplit(self.path).path.split("/")[3])
-                    if not self.owns_device(db, target, read=True):
+                    if not self.owns_device(db, target):
                         self.reply(404, {"error": "设备不存在"}); return
                     query = parse_qs(urlsplit(self.path).query)
                     before = query.get("before", [""])[0]
@@ -3349,7 +3353,7 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                 elif re.fullmatch(r"/v1/devices/([0-9]{1,9})/network", self.path):
                     # 上网方式：当前线路、三条线状态、卡的 4G、命令进度、扫描结果。
                     target = int(self.path.split("/")[3])
-                    if not self.owns_device(db, target, read=True):
+                    if not self.owns_device(db, target):
                         self.reply(404, {"error": "设备不存在"}); return
                     info = net_mode.api_get(db, target)
                     db.commit()
@@ -3360,7 +3364,7 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                     quiet_match = re.fullmatch(r"/v1/devices/([0-9]{1,9})/quiet", self.path)
                     if quiet_match:
                         target = int(quiet_match[1])
-                        if not self.owns_device(db, target, read=True):
+                        if not self.owns_device(db, target):
                             self.reply(404, {"error": "设备不存在"}); return
                         self.reply(200, quiet_status(db, voice_root, target))
                         return
@@ -3371,7 +3375,7 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                         self.reply(503, {"error": "语音服务未配置"}); return
                     target = int(match[1])
                     # 只允许查自己名下的设备（管理员可只读查看；别人的一律 404，不泄露存在性）。
-                    if not self.owns_device(db, target, read=True):
+                    if not self.owns_device(db, target):
                         self.reply(404, {"error": "设备不存在"}); return
                     self.reply(200, dict(overrides=voice_storage.device_settings(voice_root, target),
                                          effective=voice_storage.settings_for(voice_root, target)))
@@ -3616,7 +3620,11 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                         # App 可以指定「用哪台设备发」；不带则默认设备 1（旧 App 行为不变）。
                         device_id = data.get("device_id", 1)
                         if isinstance(device_id, bool) or not isinstance(device_id, int) or device_id < 1 \
-                                or not self.owns_device(db, device_id):
+                                or not self.owns_device(db, device_id, strict=True):
+                            if self.user_role == "admin" and isinstance(device_id, int) and not isinstance(device_id, bool) \
+                                    and db.execute("SELECT 1 FROM device WHERE id=?", (device_id,)).fetchone():
+                                # 直接回 403：ValueError 会被统一改写成「请求格式或内容无效」，App 看不出原因。
+                                self.reply(403, {"error": "这张卡属于其他账户，管理员不能用它发短信"}); return
                             raise ValueError("指定的设备不存在")
                         number = normalize_sms_number(number, device_mcc(db, device_id))
                         if not number:
@@ -3851,7 +3859,7 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                             mode = data.get("mode")
                             if mode not in ("unbind", "wipe"):
                                 self.reply(400, {"error": "请选择只移除绑定，还是移除并删除全部信息"}); return
-                            mine = self.owns_device(db, target)
+                            mine = self.owns_device(db, target, strict=True)
                             if not mine and not (self.user_role == "admin" and
                                                  db.execute("SELECT 1 FROM device WHERE id=?", (target,)).fetchone()):
                                 self.reply(404, {"error": "设备不存在"}); return
@@ -3869,7 +3877,7 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                         transfer_match = re.fullmatch(r"/v1/devices/([0-9]{1,9})/transfer", self.path)
                         if transfer_match:
                             target = int(transfer_match[1])
-                            if not self.owns_device(db, target):
+                            if not self.owns_device(db, target, strict=True):
                                 self.reply(404, {"error": "设备不存在"}); return
                             try:
                                 email = auth.normalize_email(data.get("email"))

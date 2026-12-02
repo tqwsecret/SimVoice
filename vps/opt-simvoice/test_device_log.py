@@ -166,9 +166,9 @@ class DeviceLogTests(unittest.TestCase):
         db = sqlite3.connect(self.path)
         db.execute("UPDATE device SET owner_id=owner_id+100 WHERE id=1")
         db.commit(); db.close()
-        # 管理员（self.call 默认是管理员）可以只读查看别人设备的日志，但不能让它上传日志（写操作）。
+        # 管理员（self.call 默认是管理员）可以查看、操作别人设备的日志（2026-12-01 起管理员除代发短信外全放开）。
         self.assertEqual(self.call("devices/1/logs")[0], 200)
-        self.assertEqual(self.call("devices/1/logs", {"minutes": 30})[0], 404)
+        self.assertEqual(self.call("devices/1/logs", {"minutes": 30})[0], 200)
 
 
 if __name__ == "__main__":

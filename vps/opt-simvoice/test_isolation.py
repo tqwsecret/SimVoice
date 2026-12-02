@@ -86,11 +86,16 @@ class IsolationTest(unittest.TestCase):
         self.assertEqual(poll["device_id"], self.device2_id)
         self.assertEqual(self.call("device/incoming", {"id": "u2:1", "number": "+15551234567", "body": "hello"}, token=self.device2_token)[0], 200)
 
-        # 账号 2 只看得到自己的短信；管理员看不到
+        # 账号 2 只看得到自己的短信；管理员能看到所有账户的短信
         code, items = self.call("messages", token=self.user2)
         self.assertEqual(code, 200)
         self.assertEqual(len(items), 1)
-        self.assertEqual(len(self.call("messages")[1]), 0)
+        self.assertEqual(len(self.call("messages")[1]), 1)
+        # 管理员不能用账号 2 的卡发短信
+        code, body = self.call("messages", {"id": "11111111-1111-4111-8111-111111111111", "number": "+15551234567",
+                                            "body": "x", "device_id": self.device2_id})
+        self.assertEqual(code, 403)
+        self.assertIn("管理员不能用它发短信", body.get("error", ""))
 
         # 设备列表：账号 2 只看到自己的；管理员能看到全部设备（只读，短信仍看不到，见上）
         self.assertEqual({d["id"] for d in self.call("devices")[1]["items"]}, {1, self.device2_id})
@@ -103,13 +108,13 @@ class IsolationTest(unittest.TestCase):
         # 用别人的设备发短信必须失败
         self.assertEqual(self.call("messages", {"id": "00000000-0000-0000-0000-000000000001",
                                                "number": "+15551234567", "body": "x",
-                                               "device_id": self.device2_id})[0], 400)
+                                               "device_id": self.device2_id})[0], 403)   # 管理员：明确告知不能代发
         # 用自己的设备发可以
         self.assertEqual(self.call("messages", {"id": "00000000-0000-0000-0000-000000000002",
                                                "number": "+15551234567", "body": "x",
                                                "device_id": self.device2_id}, token=self.user2)[0], 201)
         self.assertEqual(len(self.call("messages", token=self.user2)[1]), 2)
-        self.assertEqual(len(self.call("messages")[1]), 0)
+        self.assertEqual(len(self.call("messages")[1]), 2)   # 管理员能看到所有账户的短信
 
     def test_poll_never_claims_message_after_owner_change(self):
         """【安全 2026-11-02 E2】queued 消息的 owner 与设备当前归属不一致时，设备领不到它；
@@ -433,8 +438,12 @@ class IsolationTest(unittest.TestCase):
                                                            "body": "AFTER_CLAIM", "imei": imei,
                                                            "device_key": key}, token=DEVICE_LEGACY)[0], 200)
         self.assertEqual(sent, [["ef" * 32]])
-        # 管理员一条都没有；用户 2 有认领前后两条（无主那条在认领时转过来）
-        self.assertEqual(len(self.call("messages")[1]), 0)
+        # 归属都是用户 2（无主那条在认领时转过来）；管理员能看到所有账户的短信，推送仍只发给机主（上面 sent）
+        with server.connect(self.path) as db:
+            uid = db.execute("SELECT id FROM users WHERE email='user2@example.com'").fetchone()[0]
+            self.assertEqual({r[0] for r in db.execute("SELECT owner_id FROM messages WHERE body IN ('BEFORE_CLAIM','AFTER_CLAIM')")},
+                             {uid})
+        self.assertEqual(len(self.call("messages")[1]), 2)
         self.assertEqual({row["body"] for row in self.call("messages", token=self.user2)[1]},
                          {"BEFORE_CLAIM", "AFTER_CLAIM"})
         with server.connect(self.path) as db:
@@ -488,8 +497,8 @@ class IsolationTest(unittest.TestCase):
             db.execute("UPDATE device SET device_key_hash=? WHERE id=?",
                        (hashlib.sha256(b"3" * 64).hexdigest(), self.device2_id))
             db.commit()
-        # 非机主（管理员）→ 404；机主 → 200 且绑定被清
-        self.assertEqual(self.call("devices/%d/rebind" % self.device2_id, {})[0], 404)
+        # 普通账号动别人的设备 → 404；管理员可以（2026-12-01 起）；机主 → 200 且绑定被清
+        self.assertEqual(self.call("devices/1/rebind", {}, token=self.user2)[0], 404)
         self.assertEqual(self.call("devices/%d/rebind" % self.device2_id, {}, token=self.user2)[0], 200)
         with server.connect(self.path) as db:
             self.assertIsNone(db.execute("SELECT device_key_hash FROM device WHERE id=?",

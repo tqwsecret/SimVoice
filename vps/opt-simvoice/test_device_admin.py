@@ -198,7 +198,8 @@ class DeviceAdminTest(unittest.TestCase):
         self.assertIn(self.device2_id, [d["id"] for d in self.call("devices")[1]["items"]])
         self.assertNotIn(self.device2_id, [d["id"] for d in self.call("devices", token=self.user2)[1]["items"]])
         self.assertIn(old, self.my_message_ids(self.user2))     # 历史留给原机主
-        self.assertNotIn(old, self.my_message_ids(LEGACY))
+        with server.connect(self.path) as db:   # 归属仍是原机主（管理员能看到所有短信，所以按库里的 owner_id 核对）
+            self.assertEqual(db.execute("SELECT owner_id FROM messages WHERE id=?", (old,)).fetchone()[0], self.user2_id())
         with server.connect(self.path) as db:
             self.assertEqual(db.execute("SELECT status FROM messages WHERE id=?", (queued,)).fetchone()[0], "failed")
         self.assertEqual(self.call("transfers/%s/accept" % ident, {})[0], 404)   # 只能接收一次
