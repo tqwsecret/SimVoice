@@ -31,8 +31,14 @@ esac
 
 # ---- 1. 更新脚本 ----
 install -d -m 755 "$APP_DIR/tools"
-install -m 755 "$SRC/quick_update.sh" "$APP_DIR/tools/quick_update.sh"
-echo "已安装 $APP_DIR/tools/quick_update.sh"
+if [ "$SRC/quick_update.sh" -ef "$APP_DIR/tools/quick_update.sh" ]; then
+  # $APP_DIR 本身就是 git 仓库、直接从仓库里运行本脚本时，源和目标是同一个文件：不复制，只确保可执行。
+  chmod 755 "$APP_DIR/tools/quick_update.sh"
+  echo "$APP_DIR/tools/quick_update.sh 已就位（git 仓库里的同一个文件）"
+else
+  install -m 755 "$SRC/quick_update.sh" "$APP_DIR/tools/quick_update.sh"
+  echo "已安装 $APP_DIR/tools/quick_update.sh"
+fi
 
 # ---- 2. 扁平部署才需要 staging 克隆 ----
 if [ -d "$APP_DIR/.git" ]; then
@@ -58,7 +64,7 @@ Before=simvoice.service simvoice-node-sync.service
 [Service]
 Type=oneshot
 # 最多等 3 分钟：网络不通就直接放弃，服务照常启动，不会把机器卡在启动阶段
-ExecStart=/bin/bash -c 'timeout 180 /opt/simvoice/tools/quick_update.sh --no-restart'
+ExecStart=/bin/bash -c 'timeout 180 /bin/bash /opt/simvoice/tools/quick_update.sh --no-restart'
 RemainAfterExit=yes
 StandardOutput=journal
 StandardError=journal
