@@ -94,7 +94,7 @@ else
     [ -e "$f" ] || continue
     name="$(basename "$f")"
     case "$name" in
-      test_*|site_config.py) continue ;;   # 测试文件和本机站点配置不覆盖
+      test_*) continue ;;   # 测试文件不装；site_config.py 是代码（本机配置在 site_config.json，不在仓库里）
     esac
     if [ $NODE_ONLY = 1 ]; then
       case "$name" in
