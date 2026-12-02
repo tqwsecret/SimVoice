@@ -1027,6 +1027,15 @@ local function sip_task(opts)
             log.warn("sip", "not online")
             return
         end
+        -- 挂着的是一个早已在挂断中的旧呼叫（CANCEL/BYE 的回复丢了）：清掉再呼，不能因此丢掉新来电。
+        if state.dialog and state.dialog.terminating
+                and os.time() - (state.dialog.terminating_at or 0) >= 10 then
+            log.warn("sip", "STALE_DIALOG_CLEARED before new call")
+            stop_all_call_timers()
+            stop_media("stale_dialog")
+            state.dialog = nil
+            state.incoming_invite = nil
+        end
         if state.dialog then
             log.warn("sip", "busy")
             return
@@ -1146,9 +1155,21 @@ local function sip_task(opts)
         if dialog.direction == "out" and not dialog.established then
             -- 外呼未接通：CANCEL
             dialog.terminating = true
+            dialog.terminating_at = os.time()
             local cancel = build_cancel(state, dialog)
             log.info("sip", "send CANCEL")
             net_send(cancel)
+            -- UDP 上 CANCEL 的 200 / INVITE 的 487 丢了，dialog 会永远挂着，之后每通来电都回 busy、
+            -- INVITE 发不出去（2026-12-02 设备 2 在 HK 线路上出过）。和 BYE 一样，8 秒没收尾就本地清掉。
+            sys.timerStart(function()
+                if state.dialog ~= dialog then return end
+                log.warn("sip", "CANCEL no final response, clear dialog locally")
+                stop_media("cancel_timeout")
+                fail_dtmf("cancel_timeout")
+                state.dialog = nil
+                state.incoming_invite = nil
+                emit_call("ended", { reason = "cancel_timeout", dialog = dialog })
+            end, 8000)
             return
         end
 
