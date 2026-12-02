@@ -18,8 +18,8 @@ SRC_DIR=/opt/simvoice-src
 REPO=https://github.com/tqwsecret/SimVoice.git
 
 [ -f "$SRC/quick_update.sh" ] || { echo "同目录下找不到 quick_update.sh"; exit 2; }
-[ -f "$APP_DIR/server.py" ] || [ -f "$APP_DIR/node_sync.py" ] || {
-  echo "$APP_DIR 下既没有 server.py 也没有 node_sync.py，这台机器不是 SimVoice 服务机"; exit 2; }
+[ -f "$APP_DIR/server.py" ] || [ -f "$APP_DIR/node_sync.py" ] || [ -f "$APP_DIR/vps/opt-simvoice/node_sync.py" ] || {
+  echo "$APP_DIR 下没有 server.py / node_sync.py，这台机器不是 SimVoice 服务机"; exit 2; }
 
 INTERVAL="${1:-10m}"
 case "$INTERVAL" in

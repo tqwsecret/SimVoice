@@ -985,6 +985,71 @@ namespace SimVoiceBridge
         }
     }
 
+    /// 板子列表里的一行。展示文字已经在后台线程按当前语言填好，界面只负责显示和切换。
+    class BoardEntry
+    {
+        public string Port;        // 串口名；null 表示「自动识别」这一伪行
+        public bool IsAuto;
+        public bool Connected;     // 引擎当前正在桥接的那块板（标绿）
+        public bool Active;        // 当前选中的行（自动识别或指定串口，标粗）
+        public string Status;      // 已本地化的状态文字
+        public string Model = "";
+        public string Version = "";
+        public string Net = "";    // 已本地化的线路名，没有则为空
+        public string PortLabel;   // 串口列显示的文字
+    }
+
+    /// 不影响主桥接线程的前提下，快速探一个串口是不是 SimVoice 板子、回了什么型号/版本/线路。
+    static class BoardProbe
+    {
+        // bridge=0：只握手读型号/版本/线路，不把这台电脑当成板子的上网线路，避免探测影响板子选路。
+        static readonly byte[] Hello = Encoding.ASCII.GetBytes("{\"t\":\"hello\",\"os\":\"windows\",\"v\":\"1.6.1\",\"dbg\":1,\"bridge\":0}");
+
+        static byte[] Frame(byte kind, byte[] payload)
+        {
+            var frame = new byte[4 + payload.Length];
+            frame[0] = 0xA5;
+            frame[1] = kind;
+            frame[2] = (byte)(payload.Length >> 8);
+            frame[3] = (byte)payload.Length;
+            Array.Copy(payload, 0, frame, 4, payload.Length);
+            return frame;
+        }
+
+        /// 返回板子 ready 消息里的字段；没有回应返回 null。busy=true 表示串口被占用（打不开）。
+        public static Dictionary<string, object> Probe(string port, out bool busy)
+        {
+            busy = false;
+            SerialLink link;
+            try { link = new SerialLink(port); }
+            catch (UnauthorizedAccessException) { busy = true; return null; }
+            catch (Exception) { return null; }
+            try
+            {
+                link.Write(Frame(0x5C, Hello));
+                var parser = new FrameParser();
+                var deadline = DateTime.UtcNow.AddMilliseconds(1200);
+                while (DateTime.UtcNow < deadline)
+                {
+                    foreach (var frame in parser.Feed(link.ReadAvailable()))
+                    {
+                        if (frame.Kind != 0x5C) continue;
+                        Dictionary<string, object> message;
+                        try { message = new JavaScriptSerializer { MaxJsonLength = 65536 }.Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(frame.Payload)); }
+                        catch (Exception) { continue; }
+                        if (message == null) continue;
+                        object kind;
+                        if (message.TryGetValue("t", out kind) && (kind as string) == "ready") return message;
+                    }
+                    Thread.Sleep(20);
+                }
+            }
+            catch (Exception) { }
+            finally { try { link.Dispose(); } catch (Exception) { } }
+            return null;
+        }
+    }
+
     // 桥接时的短信和通话记录，只保存在这台电脑，不上传。用 CSV 是为了能直接用 Excel 打开。
     static class Records
     {
@@ -1270,6 +1335,7 @@ namespace SimVoiceBridge
         readonly CheckBox record = new CheckBox { AutoSize = true };
         readonly ListView smsList = NewList();
         readonly ListView callList = NewList();
+        readonly ListView boardsList = NewList();
         readonly TextBox logBox = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill, BackColor = SystemColors.Window, MaxLength = 0 };
         public bool AllowClose;
 
@@ -1281,6 +1347,8 @@ namespace SimVoiceBridge
         public event Action<string, string> WifiSubmitted;   // 名称、密码（开放网络为空）
         public event Action<bool> BridgeToggled;
         public event Action SyncNowRequested;
+        public event Action BoardRefreshRequested;   // 板子页：刷新列表
+        public event Action Hidden;                  // 窗口收进托盘时触发（用来暂停后台扫描）
 
         static ListView NewList()
         {
@@ -1500,9 +1568,30 @@ namespace SimVoiceBridge
             syncPanel.Controls.Add(syncTop);
             syncLog.BringToFront();
             syncPage.Controls.Add(syncPanel);
+            // 板子页：列出这台电脑上插着的所有板子，双击切换正在桥接的那块。
+            var boardsPage = new TabPage(t("板子", "Boards"));
+            AddColumns(boardsList, t, new[] { t("状态", "Status"), t("型号", "Model"), t("版本", "Version"), t("线路", "Route"), t("串口", "Port") }, new[] { 120, 150, 110, 110, 200 });
+            boardsList.DoubleClick += delegate
+            {
+                if (boardsList.SelectedItems.Count == 0) return;
+                var handler = PortChosen;
+                if (handler != null) handler(boardsList.SelectedItems[0].Tag as string);
+            };
+            var boardsTop = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(4) };
+            var boardsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+            var boardsRefresh = new Button { AutoSize = true, Text = t("刷新列表", "Refresh") };
+            boardsRefresh.Click += delegate { var h = BoardRefreshRequested; if (h != null) h(); };
+            boardsRow.Controls.Add(new Label { AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(3, 7, 8, 0),
+                Text = t("双击一块板就切换桥接。绿色加粗是当前正在用的那块。", "Double-click a board to switch. The bold green row is in use.") });
+            boardsRow.Controls.Add(boardsRefresh);
+            boardsTop.Controls.Add(boardsRow);
+            boardsPage.Controls.Add(boardsList);
+            boardsPage.Controls.Add(boardsTop);
+            boardsList.BringToFront();
             SetBoard(null, t);
             // 日志放第一页：出问题时一打开窗口就能看到。
             tabs.TabPages.Add(logPage);
+            tabs.TabPages.Add(boardsPage);
             tabs.TabPages.Add(wifiPage);
             tabs.TabPages.Add(speedPage);
             tabs.TabPages.Add(smsPage);
@@ -1541,6 +1630,8 @@ namespace SimVoiceBridge
                 if (AllowClose || e.CloseReason != CloseReason.UserClosing) return;
                 e.Cancel = true;
                 Hide();
+                var hidden = Hidden;
+                if (hidden != null) hidden();
             };
             this.t = t;
             RefreshSettings();
@@ -1611,6 +1702,33 @@ namespace SimVoiceBridge
             else wifiNote.Text = t("扫描后点一个 Wi‑Fi，或直接输入名称。", "Scan and pick a network, or type its name.");
             if (text == null || boardWifi == false) wifiBusy = false;
             UpdateWifiControls();
+        }
+
+        /// 刷新「板子」页列表。rows 是后台线程探好的快照，这里只在界面线程重建，不并发修改。
+        public void SetBoards(List<BoardEntry> rows, string connected)
+        {
+            boardsList.BeginUpdate();
+            boardsList.Items.Clear();
+            foreach (var row in rows)
+            {
+                var item = new ListViewItem(row.Status);
+                item.Tag = row.Port;
+                item.SubItems.Add(row.Model);
+                item.SubItems.Add(row.Version);
+                item.SubItems.Add(row.Net);
+                item.SubItems.Add(row.PortLabel);
+                if (row.Connected)
+                {
+                    item.Font = new Font(boardsList.Font, FontStyle.Bold);
+                    item.BackColor = Color.FromArgb(220, 245, 220);
+                }
+                else if (row.Active)
+                {
+                    item.Font = new Font(boardsList.Font, FontStyle.Bold);
+                }
+                boardsList.Items.Add(item);
+            }
+            boardsList.EndUpdate();
         }
 
         void UpdateWifiControls()
@@ -2110,6 +2228,9 @@ namespace SimVoiceBridge
         readonly Form invoker = new Form();
         readonly EventWaitHandle stopSignal;
         string connectedPort;
+        // 板子列表后台扫描：窗口可见时每 12 秒探一次其余串口，连接变化或点刷新会提前唤醒。
+        Thread boardScanThread;
+        volatile bool boardScanStop, boardScanNow, windowVisible;
 
         public TrayApp(EventWaitHandle stopSignal, EventWaitHandle showSignal)
         {
@@ -2207,6 +2328,7 @@ namespace SimVoiceBridge
             showTimer.Interval = 300;
             showTimer.Tick += delegate { if (showSignal.WaitOne(0)) ShowWindow(); };
             showTimer.Start();
+            StartBoardScan();
             // 打开程序就显示窗口（不只缩在托盘里）；关窗口才收进托盘，桥接照常运行。
             ShowWindow();
         }
@@ -2324,6 +2446,7 @@ namespace SimVoiceBridge
 
         void Apply(string port, Problem? problem)
         {
+            bool connectionChanged = port != connectedPort;
             connectedPort = port;
             lastProblem = problem;
             if (port == null) boardInfo = null;
@@ -2359,6 +2482,7 @@ namespace SimVoiceBridge
             lastLogged = logLine + boardText;
             AddLog(logLine + (boardText == null || boardText == lastBoardText ? "" : "  " + boardText));
             lastBoardText = boardText;
+            if (connectionChanged) boardScanNow = true;   // 连上/断开/换板：刷新板子列表
         }
 
         void AddLog(string line)
@@ -2378,6 +2502,8 @@ namespace SimVoiceBridge
             {
                 window = new MainWindow(T, icon.Icon);
                 window.PortChosen += Choose;
+                window.BoardRefreshRequested += delegate { boardScanNow = true; };
+                window.Hidden += delegate { windowVisible = false; };
                 window.SettingsChanged += delegate { RefreshChecks(); UpdateSleep(); };
                 window.QuitRequested += delegate { if (ConfirmQuit()) Quit(); };
                 window.BridgeToggled += on => SetBridge(on);
@@ -2396,6 +2522,8 @@ namespace SimVoiceBridge
             window.SetBridgeHint(BridgeHint(out hintWarn), hintWarn);
             window.ReloadRecords();
             RefreshTraffic();
+            windowVisible = true;
+            boardScanNow = true;   // 打开窗口立刻刷一遍板子列表
             window.Show();
             if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
             window.Activate();
@@ -2457,12 +2585,92 @@ namespace SimVoiceBridge
             engine.SelectPort(port);
         }
 
+        void StartBoardScan()
+        {
+            boardScanThread = new Thread(BoardScanLoop) { IsBackground = true };
+            boardScanThread.Start();
+        }
+
+        void BoardScanLoop()
+        {
+            while (!boardScanStop)
+            {
+                if (windowVisible) ScanBoardsOnce();
+                // 约 12 秒一轮；boardScanNow 可提前唤醒。
+                for (int i = 0; i < 120 && !boardScanStop && !boardScanNow; i++) Thread.Sleep(100);
+                boardScanNow = false;
+            }
+        }
+
+        /// 列一遍当前串口：正在桥接的那块用引擎现成的信息，其余快速握手探测，再交给界面刷新。
+        void ScanBoardsOnce()
+        {
+            // 直接读引用字段：引用读取是原子的；万一这一瞬间和 boardInfo 不一致，下一轮（连接变化会立刻触发）就修正。
+            // 不走 Invoke，避免退出时扫描线程卡在 Invoke、UI 线程卡在 Join，互相等满超时。
+            string connected = connectedPort;
+            Dictionary<string, object> info = boardInfo;
+            string selected = Settings.SelectedPort;
+
+            var rows = new List<BoardEntry>();
+            // 「自动识别」伪行：点它让引擎自己挑。
+            rows.Add(new BoardEntry
+            {
+                IsAuto = true,
+                Port = null,
+                Active = selected == null,
+                Status = selected == null ? T("当前（自动识别）", "Current (automatic)") : T("自动识别", "Automatic"),
+                PortLabel = T("自动识别（推荐）", "Automatic (Recommended)")
+            });
+
+            List<SerialDevice> devices;
+            try { devices = Devices.List(); }
+            catch (Exception) { devices = new List<SerialDevice>(); }
+            foreach (var dev in devices)
+            {
+                var entry = new BoardEntry { Port = dev.Port, Active = selected == dev.Port, PortLabel = (dev.Name == "" ? "" : dev.Name + "  ") + dev.Port };
+                if (dev.Port == connected)
+                {
+                    entry.Connected = true;
+                    FillEntry(entry, info);
+                    entry.Status = T("正在使用", "In Use");
+                }
+                else if (selected == null && connected == null)
+                {
+                    // 自动查找还没连上前，引擎在轮询各个串口，不探测以免和它抢同一个口。
+                    entry.Status = T("未连接", "Not connected");
+                }
+                else
+                {
+                    bool busy;
+                    var probed = BoardProbe.Probe(dev.Port, out busy);
+                    if (probed != null) { FillEntry(entry, probed); entry.Status = T("已就绪", "Ready"); }
+                    else if (busy) entry.Status = T("被占用", "Busy");
+                    else entry.Status = T("无回应", "No reply");
+                }
+                rows.Add(entry);
+            }
+
+            try { invoker.BeginInvoke(new Action(() => { if (window != null && !window.IsDisposed) window.SetBoards(rows, connected); })); }
+            catch (Exception) { }
+        }
+
+        static void FillEntry(BoardEntry entry, Dictionary<string, object> info)
+        {
+            if (info == null) return;
+            string model = Field(info, "model"), ver = Field(info, "ver"), net = Field(info, "net");
+            entry.Model = string.IsNullOrEmpty(model) ? T("型号未上报", "model unknown") : model;
+            entry.Version = ver ?? T("较旧版本", "older version");
+            entry.Net = net == null ? "" : NetName(net);
+        }
+
         void Quit()
         {
             timer.Stop();
             showTimer.Stop();
             syncTimer.Stop();
             statusItem.Text = T("正在退出…", "Quitting…");
+            boardScanStop = true;
+            if (boardScanThread != null) boardScanThread.Join(2000);
             engine.Stop();
             SetThreadExecutionState(EsContinuous);
             icon.Visible = false;

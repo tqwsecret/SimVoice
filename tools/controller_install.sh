@@ -33,12 +33,15 @@ PUBLIC_IP="$(curl -4 -sS https://api.ipify.org || curl -4 -sS https://ifconfig.m
 [ -n "$PUBLIC_IP" ] || warn "拿不到公网 IP，SDP 里可能写内网地址（不影响测试节点功能）"
 
 . /etc/os-release
+# 只按主版本号判断「足够新」，新 LTS（如 26.04）也能直接跑。
+_os_major="${VERSION_ID%%.*}"
+case "$_os_major" in ''|*[!0-9]*) _os_major=0 ;; esac
+VERSION_OK=no
 case "$ID" in
-  ubuntu) VERSION_OK="$([ "$VERSION_ID" = "22.04" ] || [ "$VERSION_ID" = "24.04" ] && echo yes || echo no)" ;;
-  debian) VERSION_OK="$([ "$VERSION_ID" = "12" ] && echo yes || echo no)" ;;
-  *) VERSION_OK="no" ;;
+  ubuntu) if [ "$_os_major" -ge 22 ]; then VERSION_OK=yes; fi ;;
+  debian) if [ "$_os_major" -ge 12 ]; then VERSION_OK=yes; fi ;;
 esac
-[ "$VERSION_OK" = "yes" ] || die "目前只支持 Ubuntu 22.04/24.04 和 Debian 12；当前是 $PRETTY_NAME"
+[ "$VERSION_OK" = "yes" ] || die "需要 Ubuntu 22.04+ 或 Debian 12+；当前是 ${PRETTY_NAME:-$ID $VERSION_ID}"
 
 info "=== SimVoice 一键安装（测试节点） ==="
 info "域名     : $DOMAIN"
@@ -67,8 +70,9 @@ DB_PATH="$LIB_DIR/sms.sqlite3"
 info "[1/9] 安装系统依赖（Asterisk + Nginx + Python + Certbot）"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
+# pjsip 模块随 asterisk-modules 包提供（没有单独的 asterisk-pjsip 包）。
 apt-get install -y -qq \
-  asterisk asterisk-pjsip \
+  asterisk asterisk-modules \
   nginx certbot python3-certbot-nginx \
   python3 python3-pip python3-venv \
   curl git ufw sqlite3 procps iproute2 netcat-openbsd \

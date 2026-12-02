@@ -61,12 +61,15 @@ fi
 NODE_NAME="${NODE_NAME:-$(hostname)-node}"
 
 . /etc/os-release
+# 只按主版本号判断「足够新」，这样 22.04/24.04/26.04 以及以后的新 LTS 都能直接跑。
+_os_major="${VERSION_ID%%.*}"
+case "$_os_major" in ''|*[!0-9]*) _os_major=0 ;; esac
+VERSION_OK=no
 case "$ID" in
-  ubuntu) VERSION_OK="$([ "$VERSION_ID" = "22.04" ] || [ "$VERSION_ID" = "24.04" ] && echo yes || echo no)" ;;
-  debian) VERSION_OK="$([ "$VERSION_ID" = "12" ] && echo yes || echo no)" ;;
-  *) VERSION_OK="no" ;;
+  ubuntu) if [ "$_os_major" -ge 22 ]; then VERSION_OK=yes; fi ;;
+  debian) if [ "$_os_major" -ge 12 ]; then VERSION_OK=yes; fi ;;
 esac
-[ "$VERSION_OK" = "yes" ] || die "只支持 Ubuntu 22.04/24.04 和 Debian 12；当前是 $PRETTY_NAME"
+[ "$VERSION_OK" = "yes" ] || die "需要 Ubuntu 22.04+ 或 Debian 12+；当前是 ${PRETTY_NAME:-$ID $VERSION_ID}"
 
 PUBLIC_IP="$(curl -4 -sS https://api.ipify.org || curl -4 -sS https://ifconfig.me || true)"
 
@@ -84,23 +87,29 @@ OPT_SIMVOICE="$APP_DIR/vps/opt-simvoice"
 NODE_KEY=/etc/simvoice-node/id_ed25519
 NODE_ROOT=/var/lib/simvoice-voice
 ASTERISK_CONF=/etc/asterisk
+# 集群统一用 5080（site_config.py 默认值，us2/hk1 也都是 5080），节点必须一致。
+SIP_PORT=5080
 
 # ---- 1. 装依赖 ----
 info "[1/7] 安装 Asterisk + 防火墙"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
+# pjsip 模块随 asterisk-modules 包提供（没有单独的 asterisk-pjsip 包）。
 apt-get install -y -qq \
-  asterisk asterisk-pjsip \
+  asterisk asterisk-modules \
   python3 python3-pip python3-venv \
   curl git ufw sqlite3 procps iproute2 openssh-server \
   >/dev/null
 
-# 防火墙
-ufw --force enable >/dev/null 2>&1 || true
-for port in 80/tcp 443/tcp 5060/udp 10000:10039/udp; do
-  ufw allow "$port" >/dev/null 2>&1 || true
-done
-ok "依赖装完，防火墙已放行"
+# 防火墙：只在这台机器已经启用 ufw 时追加放行，不主动 enable，免得锁死 SSH 或影响机器上的其它服务。
+if ufw status 2>/dev/null | grep -q 'Status: active'; then
+  for port in "$SIP_PORT"/udp 10000:10039/udp; do
+    ufw allow "$port" >/dev/null 2>&1 || true
+  done
+  ok "依赖装完，已在现有 ufw 上放行 SIP/RTP"
+else
+  warn "未启用 ufw，跳过防火墙修改；请确认云安全组放行 5060/udp 和 10000-10039/udp"
+fi
 
 # ---- 2. 拉仓库 ----
 info "[2/7] 下载 SimVoice"
@@ -180,7 +189,7 @@ cat > "$OPT_SIMVOICE/site_config.json" <<JSON
   "apns_topic": "node.$NODE_NAME",
   "node_sync_ssh": "$MASTER_SSH",
   "nginx_extension_conf": "",
-  "sip_port": 5060,
+  "sip_port": $SIP_PORT,
   "stun_port": 3478
 }
 JSON
@@ -199,7 +208,7 @@ user_agent=SimVoice-Node-$NODE_NAME
 [transport-simvoice-udp]
 type=transport
 protocol=udp
-bind=0.0.0.0:5060
+bind=0.0.0.0:$SIP_PORT
 external_signaling_address=$EXT_IP
 external_media_address=$EXT_IP
 local_net=127.0.0.1/32
@@ -274,15 +283,27 @@ EOF
 # 保证节点和主控用的是同一份逻辑（开机先更新 + 每 10 分钟同步）。
 # 本地仓库还是旧版、没有这两个脚本时，从主控站点补下载（不依赖 GitHub 是否已推送）。
 systemctl daemon-reload
-systemctl enable --now asterisk >/dev/null
+systemctl enable asterisk >/dev/null
+# apt 安装时 Asterisk 已用默认配置启动过；上面刚写了新 pjsip.conf，必须重启才会绑定 $SIP_PORT。
+# 新装机没有通话，直接重启；万一已有通话则只重载，不打断通话。
+_calls="$(asterisk -rx 'core show channels count' 2>/dev/null | awk '/active call/{print $1}' || true)"
+if [ "${_calls:-0}" -gt 0 ] 2>/dev/null; then
+  asterisk -rx 'pjsip reload' >/dev/null 2>&1 || true
+else
+  systemctl restart asterisk
+fi
 systemctl enable --now simvoice-node-sync >/dev/null
-if [ ! -f "$APP_DIR/tools/install_update_timer.sh" ] && [ -n "$ENROLL_URL" ]; then
+# 自动更新脚本以主控站点发布的版本为准（我们修好主控上的副本即可生效），没有再退回本地仓库的版本。
+if [ -n "$ENROLL_URL" ]; then
   _base="https://$(printf '%s' "$ENROLL_URL" | sed -E 's#^https?://([^/]+).*#\1#')/n"
   mkdir -p "$APP_DIR/tools"
   for f in install_update_timer.sh quick_update.sh; do
-    curl -fsS --max-time 20 -o "$APP_DIR/tools/$f" "$_base/$f" 2>/dev/null \
-      && chmod 755 "$APP_DIR/tools/$f" \
-      || warn "从主控补下载 $f 失败"
+    if curl -fsS --max-time 20 -o "$APP_DIR/tools/$f.tmp" "$_base/$f" 2>/dev/null; then
+      mv "$APP_DIR/tools/$f.tmp" "$APP_DIR/tools/$f"
+      chmod 755 "$APP_DIR/tools/$f"
+    else
+      rm -f "$APP_DIR/tools/$f.tmp"
+    fi
   done
 fi
 if [ -f "$APP_DIR/tools/install_update_timer.sh" ]; then
@@ -305,11 +326,15 @@ for svc in asterisk simvoice-node-sync; do
     systemctl status "$svc" --no-pager -l | head -5 || true
   fi
 done
-ss -lunp 2>/dev/null | grep -q ':5060' && ok "SIP 5060/udp 监听" || warn "SIP 5060/udp 没监听"
-ss -lunp 2>/dev/null | grep -q ':10000' && ok "RTP 10000-10039/udp 范围已放行" || warn "RTP 端口范围检查无结果"
+ss -lunp 2>/dev/null | grep -q ":$SIP_PORT" && ok "SIP $SIP_PORT/udp 监听" || warn "SIP $SIP_PORT/udp 没监听"
+grep -q "^rtpstart=10000" "$ASTERISK_CONF/rtp.conf" 2>/dev/null && ok "RTP 端口范围已配置（10000-10039/udp）" || warn "RTP 配置缺失"
 [ -f "$NODE_KEY.pub" ] && ok "节点 SSH 公钥已就绪" || warn "公钥文件不存在"
 
 # ---- 最终输出 ----
+TIMER_STATE="$(systemctl is-enabled simvoice-update.timer 2>/dev/null || true)"
+BOOT_STATE="$(systemctl is-enabled simvoice-boot-update.service 2>/dev/null || true)"
+[ -n "$TIMER_STATE" ] || TIMER_STATE="未安装"
+[ -n "$BOOT_STATE" ] || BOOT_STATE="未安装"
 if [ "$ENROLLED" = "1" ]; then
 cat <<EOF
 
@@ -324,8 +349,8 @@ cat <<EOF
 系统状态
   Asterisk        : $(systemctl is-active asterisk)
   node_sync       : $(systemctl is-active simvoice-node-sync)
-  自动更新 timer  : $(systemctl is-active simvoice-update.timer 2>/dev/null || echo disabled)
-  开机自动更新    : $(systemctl is-enabled simvoice-boot-update.service 2>/dev/null || echo disabled)
+  自动更新 timer  : $TIMER_STATE
+  开机自动更新    : $BOOT_STATE
 
 不需要做任何事：主控已经把公钥加好，15 秒内节点自动连上，
 端点 / 凭据 / 策略全部由主控下发；以后主控改代码，这台机器会自动更新并重启。
@@ -346,8 +371,8 @@ cat <<EOF
 系统状态
   Asterisk        : $(systemctl is-active asterisk)
   node_sync       : $(systemctl is-active simvoice-node-sync)
-  自动更新 timer  : $(systemctl is-active simvoice-update.timer 2>/dev/null || echo disabled)
-  开机自动更新    : $(systemctl is-enabled simvoice-boot-update.service 2>/dev/null || echo disabled)
+  自动更新 timer  : $TIMER_STATE
+  开机自动更新    : $BOOT_STATE
 
 ------ 把下面这行公钥发给主控 ------
 $PUB_KEY
