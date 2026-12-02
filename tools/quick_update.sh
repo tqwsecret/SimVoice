@@ -195,6 +195,10 @@ if [ $IS_CONTROLLER = 1 ]; then
     log "simvoice active"
     systemctl is-active --quiet nginx && { systemctl reload nginx 2>&1 | tee -a "$UPDATE_LOG" || true; }
   fi
+  # 节点注册服务是单独的进程：不重启就一直跑旧代码（它不碰通话，随时可以重启）
+  if systemctl is-enabled --quiet simvoice-enroll 2>/dev/null; then
+    systemctl restart simvoice-enroll && log "simvoice-enroll 已重启" || log "simvoice-enroll 重启失败（不影响主服务）"
+  fi
 fi
 
 if [ $IS_NODE = 1 ]; then
@@ -218,6 +222,11 @@ if [ $restart_ok = 0 ]; then
     log "git 形态无法逐文件回滚，请用 git reset --hard 退回到 $OLD_HEAD 后重启"
   fi
   exit 4
+fi
+
+# ---- 4.5 git 形态的节点：同步拨号计划 / 来电脚本 / 提示音 / 隧道账号（幂等，内容没变就什么都不动）----
+if [ $NODE_ONLY = 1 ] && [ $GIT_MODE = 1 ] && [ -f "$APP_DIR/tools/node_asterisk_setup.sh" ]; then
+  bash "$APP_DIR/tools/node_asterisk_setup.sh" 2>&1 | tee -a "$UPDATE_LOG" || log "node_asterisk_setup.sh 出错（不影响本次更新）"
 fi
 
 # ---- 5. Asterisk 配置热重载 ----

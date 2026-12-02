@@ -37,13 +37,14 @@ die()     { err "$*"; exit 1; }
 
 # ---- 参数 ----
 [ "$(id -u)" = "0" ] || die "请用 root 运行：sudo -i 然后再跑此脚本"
-MASTER_SSH=""; ENROLL_URL=""; ENROLL_TOKEN=""; NODE_NAME=""
+MASTER_SSH=""; ENROLL_URL=""; ENROLL_TOKEN=""; NODE_NAME=""; NODE_HOST=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --master) MASTER_SSH="${2:-}"; shift 2 ;;
     --enroll) ENROLL_URL="${2:-}"; shift 2 ;;
     --token)  ENROLL_TOKEN="${2:-}"; shift 2 ;;
     --name)   NODE_NAME="${2:-}"; shift 2 ;;
+    --host)   NODE_HOST="${2:-}"; shift 2 ;;
     -*) die "未知参数：$1" ;;
     *) if [ -z "$MASTER_SSH" ]; then MASTER_SSH="$1"; else NODE_NAME="${NODE_NAME:-$1}"; fi; shift ;;
   esac
@@ -59,6 +60,11 @@ fi
   exit 2
 }
 NODE_NAME="${NODE_NAME:-$(hostname)-node}"
+# 节点域名：App / 板子用它连本节点，必须已解析到本机公网 IP。默认「节点名.主控的上级域名」，
+# 例如 --name us3 + 主控 user.simvoice.top → us3.simvoice.top；不同时用 --host 指定。
+_master_host="${MASTER_SSH#*@}"
+NODE_HOST="${NODE_HOST:-$NODE_NAME.${_master_host#*.}}"
+[[ "$NODE_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || die "节点域名不合法：$NODE_HOST"
 
 . /etc/os-release
 # 只按主版本号判断「足够新」，这样 22.04/24.04/26.04 以及以后的新 LTS 都能直接跑。
@@ -76,6 +82,7 @@ PUBLIC_IP="$(curl -4 -sS https://api.ipify.org || curl -4 -sS https://ifconfig.m
 info "=== SimVoice 节点部署 ==="
 info "主控 SSH   : $MASTER_SSH"
 info "节点名     : $NODE_NAME"
+info "节点域名   : $NODE_HOST（须已解析到本机公网 IP）"
 info "公网 IP    : ${PUBLIC_IP:-未知（节点也能工作，SDP 可能走 NAT）}"
 info "仓库       : https://github.com/tqwsecret/SimVoice"
 info "全程不生成任何账号/密码/Token，凭据全部由主控侧下发"
@@ -108,7 +115,7 @@ if ufw status 2>/dev/null | grep -q 'Status: active'; then
   done
   ok "依赖装完，已在现有 ufw 上放行 SIP/RTP"
 else
-  warn "未启用 ufw，跳过防火墙修改；请确认云安全组放行 5060/udp 和 10000-10039/udp"
+  warn "未启用 ufw，跳过防火墙修改；请确认云安全组放行 ${SIP_PORT}/udp 和 10000-10039/udp"
 fi
 
 # ---- 2. 拉仓库 ----
@@ -153,9 +160,12 @@ PUB_KEY="$(cat "$NODE_KEY.pub")"
 ENROLLED=0
 if [ -n "$ENROLL_URL" ] && [ -n "$ENROLL_TOKEN" ]; then
   info "自动注册到主控（$ENROLL_URL）"
-  PAYLOAD="$(python3 - "$ENROLL_TOKEN" "$PUB_KEY" "$NODE_NAME" <<'PY'
+  # 一并报上节点域名和本机 SSH 主机公钥：主控据此自动建 WSS 隧道（主机公钥直接钉住，不做首次信任）。
+  HOST_KEY="$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null || true)"
+  PAYLOAD="$(python3 - "$ENROLL_TOKEN" "$PUB_KEY" "$NODE_NAME" "$NODE_HOST" "$HOST_KEY" <<'PY'
 import json, sys
-print(json.dumps({'token': sys.argv[1], 'key': sys.argv[2], 'name': sys.argv[3]}))
+print(json.dumps({'token': sys.argv[1], 'key': sys.argv[2], 'name': sys.argv[3],
+                  'host': sys.argv[4], 'host_key': sys.argv[5]}))
 PY
 )"
   if RESP="$(curl -fsS --max-time 25 -X POST "$ENROLL_URL" \
@@ -163,6 +173,9 @@ PY
     if printf '%s' "$RESP" | grep -q '"ok": *true'; then
       ENROLLED=1
       ok "已自动注册到主控，主控侧无需任何操作"
+      printf '%s' "$RESP" | grep -q '"web": *true' \
+        && ok "主控已自动配好 App / 网页到本节点的 WSS 通道（/ws-$NODE_NAME）" \
+        || warn "主控没能配 WSS 通道：$(printf '%s' "$RESP" | sed -n 's/.*"web_error": *"\([^"]*\)".*/\1/p')"
     else
       warn "主控返回：$RESP"
     fi
@@ -225,16 +238,8 @@ local_net=127.0.0.1/32
 #include "simvoice-node-endpoints.conf"
 EOF
 
-cat > "$ASTERISK_CONF/extensions.conf" <<'EOF'
-[from-device]
-; 节点的 dialplan 由主控下发，这里留空等覆盖
-EOF
-
-cat > "$ASTERISK_CONF/rtp.conf" <<'EOF'
-[general]
-rtpstart=10000
-rtpend=10039
-EOF
+# 拨号计划 / extensions.conf / rtp.conf / 来电脚本 / 提示音 / 语音目录权限 / WSS 隧道账号
+# 统一由 tools/node_asterisk_setup.sh 负责（见第 7 步之后），自动更新时也会再跑一遍。
 
 cat > "$ASTERISK_CONF/http.conf" <<'EOF'
 [general]
@@ -248,9 +253,10 @@ EOF
 mkdir -p /run/asterisk /var/lib/asterisk/sounds 2>/dev/null || true
 chown -R asterisk:asterisk "$ASTERISK_CONF" 2>/dev/null || \
   chown -R debian-asterisk:debian-asterisk "$ASTERISK_CONF" 2>/dev/null || true
-# 创建空的 endpoints.conf（node_sync.py 启动时会覆盖）
-: > "$ASTERISK_CONF/simvoice-node-endpoints.conf"
-chmod 644 "$ASTERISK_CONF/simvoice-node-endpoints.conf"
+# 创建空的 endpoints.conf（node_sync.py 启动时会覆盖）；已有内容（重跑安装）不清空
+[ -s "$ASTERISK_CONF/simvoice-node-endpoints.conf" ] || : > "$ASTERISK_CONF/simvoice-node-endpoints.conf"
+chown root:asterisk "$ASTERISK_CONF/simvoice-node-endpoints.conf" 2>/dev/null || true
+chmod 640 "$ASTERISK_CONF/simvoice-node-endpoints.conf"
 ok "Asterisk 基础配置已生成（pjsip 端点由主控推）"
 
 # ---- 7. systemd：Asterisk + node_sync + 自动更新 ----
@@ -264,14 +270,13 @@ After=network-online.target asterisk.service
 Wants=network-online.target
 
 [Service]
-User=simvoice
-Group=simvoice
+# 以 root 运行（与 US2 / HK 一致）：要写 /etc/asterisk/simvoice-node-endpoints.conf 并执行 asterisk -rx 重载。
+# 用 simvoice 用户跑会一直 PermissionError，端点写不进去，板子注册时永远 401（2026-12-02 us3 踩过）。
 WorkingDirectory=$OPT_SIMVOICE
 Environment=SIMVOICE_SITE_CONFIG=$OPT_SIMVOICE/site_config.json
 ExecStart=/opt/simvoice-venv/bin/python3 -u node_sync.py
 Restart=on-failure
 RestartSec=10
-UMask=0077
 StandardOutput=journal
 StandardError=journal
 
@@ -293,6 +298,13 @@ else
   systemctl restart asterisk
 fi
 systemctl enable --now simvoice-node-sync >/dev/null
+# 业务配置（拨号计划、来电脚本、提示音、WSS 隧道账号等），重跑安装也安全。
+if [ -f "$APP_DIR/tools/node_asterisk_setup.sh" ]; then
+  bash "$APP_DIR/tools/node_asterisk_setup.sh" && ok "拨号计划 / 来电脚本 / 隧道账号已配置" \
+    || warn "node_asterisk_setup.sh 出错，稍后可重跑：sudo bash $APP_DIR/tools/node_asterisk_setup.sh"
+else
+  warn "缺少 tools/node_asterisk_setup.sh（仓库太旧？），来电和 App 通道未配置"
+fi
 # 自动更新脚本以主控站点发布的版本为准（我们修好主控上的副本即可生效），没有再退回本地仓库的版本。
 if [ -n "$ENROLL_URL" ]; then
   _base="https://$(printf '%s' "$ENROLL_URL" | sed -E 's#^https?://([^/]+).*#\1#')/n"

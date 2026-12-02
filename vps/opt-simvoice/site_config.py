@@ -30,6 +30,36 @@ if CONFIGURED:
     if "api_host" not in _loaded:
         SITE["api_host"] = SITE["web_servers"][0]["host"]
 
+# 自助注册的节点（tools/node_install.sh --enroll → node_enroll.py 登记）：合并进线路和网页/App 的 WSS 列表，
+# 不用再手工改 config.local.jsonc。手写配置里已有的同名线路 / 同一 ws_path 以手写为准。
+NODES_PATH = Path(os.environ.get("SIMVOICE_NODES") or "/var/lib/simvoice/nodes.json")
+
+
+def merge_nodes(site, nodes):
+    """把登记的节点并进 site（就地修改并返回）；坏数据整条跳过，不影响已有配置。"""
+    if not isinstance(nodes, dict):
+        return site
+    routes = dict(site.get("voice_routes") or {})
+    servers = list(site.get("web_servers") or [])
+    paths = {item.get("ws_path") for item in servers}
+    for name, info in sorted(nodes.items()):
+        host = info.get("host") if isinstance(info, dict) else None
+        if not isinstance(name, str) or not isinstance(host, str) or not host:
+            continue
+        routes.setdefault(name, host)
+        if info.get("ws_port") and "/ws-%s" % name not in paths:
+            servers.append(dict(host=host, ws_path="/ws-%s" % name))
+            paths.add("/ws-%s" % name)
+    site["voice_routes"], site["web_servers"] = routes, servers
+    return site
+
+
+if CONFIGURED:
+    try:
+        merge_nodes(SITE, json.loads(NODES_PATH.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        pass
+
 
 def require_configured():
     if not CONFIGURED:

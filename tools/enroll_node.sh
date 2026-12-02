@@ -9,6 +9,9 @@
 #   curl -fsSL https://<仓库>/tools/node_install.sh | sudo bash -s -- \
 #     --enroll https://user.simvoice.top/v1/node/enroll --token <一次性token> --name us3
 #
+# 对方跑完后主控自动：登记节点、建 WSS 隧道、配 nginx /ws-<名>、把节点并进线路和 App 的服务器列表。
+# 前提：节点域名（默认 <名>.<主控上级域名>，如 us3.simvoice.top）已解析到节点公网 IP。
+#
 # token：48 位十六进制，1 小时过期，注册一次即失效。
 set -euo pipefail
 
@@ -78,6 +81,19 @@ if [ -f "$SRC/node_install.sh" ] && [ -d "$WEBROOT" ]; then
   done
   SCRIPT_URL="https://$DOMAIN/n/node_install.sh"
   echo "节点脚本已发布：$SCRIPT_URL"
+fi
+
+# ---- 3.5 节点要从主控下载的公开文件：提示音（不进 git）、WSS 隧道公钥 ----
+# 节点的 tools/node_asterisk_setup.sh 会取 https://$DOMAIN/n/ 下的这几个文件。
+if [ -d "$WEBROOT" ]; then
+  install -d -m 755 "$WEBROOT/n"
+  for f in simvoice-greeting.wav simvoice-nobodyavail.wav; do
+    [ -s "/usr/share/asterisk/sounds/$f" ] && install -m 644 "/usr/share/asterisk/sounds/$f" "$WEBROOT/n/$f"
+  done
+  TUNNEL_KEY=/root/.ssh/id_ed25519_us2ws      # 历史名字；所有节点的 WSS 隧道共用这一把
+  [ -f "$TUNNEL_KEY" ] || ssh-keygen -t ed25519 -N "" -C "simvoice-wstunnel@$DOMAIN" -f "$TUNNEL_KEY" -q
+  install -m 644 "$TUNNEL_KEY.pub" "$WEBROOT/n/wstunnel.pub"
+  echo "提示音和隧道公钥已发布到 https://$DOMAIN/n/"
 fi
 
 # ---- 4. 打印给对方的命令 ----
