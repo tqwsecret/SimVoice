@@ -133,6 +133,7 @@ def normalize_sms_number(raw, mcc):
 
     · 已带 "+"：只校验格式，不动内容（老 App / 老用户行为不变）。
     · 以 00 开头：当国际冠码，去掉后补 "+"。
+    · 短号 / 服务号（3–6 位；大陆卡下不是 11 位手机号、也不是 0 开头固话的）：原样返回纯数字。
     · 其余：按这张卡的国家补码，并去掉国内长途冠码 0（北美不加，号码本身就是 10 位）。
     """
     if not isinstance(raw, str):
@@ -153,6 +154,10 @@ def normalize_sms_number(raw, mcc):
         code = COUNTRY_CODE_BY_MCC.get(str(mcc or ""))
         if not code:
             return None
+        # 服务号 / 短号（10010、95588、106…、北美 5–6 位短码）不是 E.164，原样交给卡发：
+        # 补成 +8610010 后，App 里会和来信的 10010 分成两个对话（2026-12-02 用户反馈）。
+        if 3 <= len(digits) <= 6 or (code == "86" and not re.fullmatch(r"1[3-9][0-9]{9}|0[0-9]{9,11}", digits)):
+            return digits if len(digits) <= 20 else None
         if code != "1" and digits.startswith("0"):
             digits = digits[1:]
         value = "+" + code + digits
