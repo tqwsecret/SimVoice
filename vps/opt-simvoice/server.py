@@ -2911,8 +2911,8 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
         def owns_device(self, db, device_id, strict=False):
             """普通账号只能看、只能用自己名下的设备；别人的设备一律按「不存在」处理，不泄露存在性。
             管理员（用户 2026-12-01 定）：所有设备都能看、能管（短信、日志、切线路、测速、设置、升级、重启等），
-            **只有「用别人的卡发短信」不行**。发短信、转让、判断「是不是机主本人」这几处传 strict=True，
-            按真实归属判断。"""
+            2026-12-02 起也能用别人的卡发短信（短信记在机主名下）。转让、判断「是不是机主本人」两处传
+            strict=True，按真实归属判断。"""
             if not strict and self.user_role == "admin":
                 return bool(db.execute("SELECT 1 FROM device WHERE id=?", (int(device_id),)).fetchone())
             return bool(db.execute("SELECT 1 FROM device WHERE id=? AND owner_id=?",
@@ -3619,19 +3619,21 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                             raise ValueError("短信不能为空或超过1500字节")
                         # App 可以指定「用哪台设备发」；不带则默认设备 1（旧 App 行为不变）。
                         device_id = data.get("device_id", 1)
+                        # 管理员可以用任何一张卡发短信（用户 2026-12-02 定）；普通账号只能用自己名下的。
                         if isinstance(device_id, bool) or not isinstance(device_id, int) or device_id < 1 \
-                                or not self.owns_device(db, device_id, strict=True):
-                            if self.user_role == "admin" and isinstance(device_id, int) and not isinstance(device_id, bool) \
-                                    and db.execute("SELECT 1 FROM device WHERE id=?", (device_id,)).fetchone():
-                                # 直接回 403：ValueError 会被统一改写成「请求格式或内容无效」，App 看不出原因。
-                                self.reply(403, {"error": "这张卡属于其他账户，管理员不能用它发短信"}); return
+                                or not self.owns_device(db, device_id):
                             raise ValueError("指定的设备不存在")
+                        # 短信归属跟设备机主走：设备领待发短信时要求 owner 与设备当前机主一致（防串号），
+                        # 管理员用别人的卡发的短信记在机主名下（管理员能看到所有账户的短信，不影响显示）。
+                        dev_owner = db.execute("SELECT owner_id FROM device WHERE id=?", (device_id,)).fetchone()[0]
+                        msg_owner = dev_owner if dev_owner is not None else self.user_id
                         number = normalize_sms_number(number, device_mcc(db, device_id))
                         if not number:
                             raise ValueError("请输入包含国家代码的号码，例如 +1…")
                         # Client UUID makes retrying the HTTP request idempotent.
                         request_id = str(uuid.UUID(data.get("id", "")))
-                        old = db.execute("SELECT * FROM messages WHERE id=? AND owner_id=?", (request_id, self.user_id)).fetchone()
+                        old = db.execute("SELECT * FROM messages WHERE id=? AND owner_id IN (?,?)",
+                                         (request_id, self.user_id, msg_owner)).fetchone()
                         if old:
                             if old["direction"] != "outbound" or old["number"] != number or old["body"] != body \
                                     or old["device_id"] != device_id:
@@ -3642,7 +3644,7 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                         item = dict(id=request_id, number=number, body=body,
                                     direction="outbound", status="queued" if device_token else "awaiting_device_integration",
                                     created_at=datetime.now(timezone.utc).isoformat(), device_id=device_id,
-                                    owner_id=self.user_id)
+                                    owner_id=msg_owner)
                         # 计划关机期间发的：保留到开机后 10 分钟（最多 7 天），不再 10 分钟就静默过期。
                         item["expires_at"] = message_expiry(voice_root, device_id) if device_token else None
                         db.execute("INSERT INTO messages(id,number,body,direction,status,created_at,device_id,owner_id,expires_at) "

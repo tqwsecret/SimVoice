@@ -74,10 +74,15 @@ class DeviceAdminTest(unittest.TestCase):
         with server.connect(self.path) as db:
             self.assertTrue(db.execute("SELECT 1 FROM security_events WHERE event LIKE 'admin_view_messages:%'").fetchone())
 
-    def test_admin_still_cannot_send_with_someone_elses_device(self):
-        code, _ = self.call("messages", {"id": str(uuid.uuid4()), "number": "+15551239999", "body": "x",
+    def test_admin_can_send_with_someone_elses_device(self):
+        # 2026-12-02 起管理员可以用任何一张卡发短信；短信记在机主名下（设备领取时要求归属一致）
+        ident = str(uuid.uuid4())
+        code, _ = self.call("messages", {"id": ident, "number": "+15551239999", "body": "x",
                                          "device_id": self.device2_id})
-        self.assertIn(code, (400, 403, 404))   # 400「指定的设备不存在」：发短信只认本账户的设备
+        self.assertEqual(code, 201)
+        with server.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT owner_id FROM messages WHERE id=?", (ident,)).fetchone()[0],
+                             self.user2_id())
 
     # ---- 移除 ----
     def test_unbind_keeps_history_with_owner_and_fails_queued(self):

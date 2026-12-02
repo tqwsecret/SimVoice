@@ -91,11 +91,17 @@ class IsolationTest(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(len(items), 1)
         self.assertEqual(len(self.call("messages")[1]), 1)
-        # 管理员不能用账号 2 的卡发短信
+        # 管理员可以用账号 2 的卡发短信（2026-12-02 起）；短信记在机主（账号 2）名下，设备才领得到
         code, body = self.call("messages", {"id": "11111111-1111-4111-8111-111111111111", "number": "+15551234567",
                                             "body": "x", "device_id": self.device2_id})
-        self.assertEqual(code, 403)
-        self.assertIn("管理员不能用它发短信", body.get("error", ""))
+        self.assertEqual(code, 201)
+        with server.connect(self.path) as db:
+            uid = db.execute("SELECT id FROM users WHERE email='user2@example.com'").fetchone()[0]
+            self.assertEqual(db.execute("SELECT owner_id FROM messages WHERE id='11111111-1111-4111-8111-111111111111'")
+                             .fetchone()[0], uid)
+        # 同一请求编号重发：幂等返回原记录，不报错、不重复
+        self.assertEqual(self.call("messages", {"id": "11111111-1111-4111-8111-111111111111", "number": "+15551234567",
+                                                "body": "x", "device_id": self.device2_id})[0], 200)
 
         # 设备列表：账号 2 只看到自己的；管理员能看到全部设备（只读，短信仍看不到，见上）
         self.assertEqual({d["id"] for d in self.call("devices")[1]["items"]}, {1, self.device2_id})
@@ -105,16 +111,16 @@ class IsolationTest(unittest.TestCase):
         self.assertTrue(self.call("status", token=self.user2)[1]["device_connected"])
         self.assertFalse(self.call("status")[1]["device_connected"])
 
-        # 用别人的设备发短信必须失败
+        # 普通账号用别人的设备发短信必须失败
         self.assertEqual(self.call("messages", {"id": "00000000-0000-0000-0000-000000000001",
                                                "number": "+15551234567", "body": "x",
-                                               "device_id": self.device2_id})[0], 403)   # 管理员：明确告知不能代发
+                                               "device_id": 1}, token=self.user2)[0], 400)
         # 用自己的设备发可以
         self.assertEqual(self.call("messages", {"id": "00000000-0000-0000-0000-000000000002",
                                                "number": "+15551234567", "body": "x",
                                                "device_id": self.device2_id}, token=self.user2)[0], 201)
-        self.assertEqual(len(self.call("messages", token=self.user2)[1]), 2)
-        self.assertEqual(len(self.call("messages")[1]), 2)   # 管理员能看到所有账户的短信
+        self.assertEqual(len(self.call("messages", token=self.user2)[1]), 3)   # 收到 1 + 管理员代发 1 + 自己发 1
+        self.assertEqual(len(self.call("messages")[1]), 3)   # 管理员能看到所有账户的短信
 
     def test_poll_never_claims_message_after_owner_change(self):
         """【安全 2026-11-02 E2】queued 消息的 owner 与设备当前归属不一致时，设备领不到它；
