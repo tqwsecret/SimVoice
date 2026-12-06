@@ -189,7 +189,7 @@ enum L10n {
         "录音路径未准备好，请重新拨打": "Recording path not ready; please redial",
         "正在录音…": "Recording…",
         "通话记录保存失败": "Couldn't save call history",
-        "取消静音": "Unmute", "国内（阿里云中转）": "China (Aliyun relay)", "静音": "Mute", "听筒": "Earpiece", "扬声器": "Speaker", "蓝牙": "Bluetooth",
+        "取消静音": "Unmute", "国内节点（阿里云）": "China node (Aliyun)", "静音": "Mute", "听筒": "Earpiece", "扬声器": "Speaker", "蓝牙": "Bluetooth",
         "停止录音": "Stop recording", "录音": "Record",
         "拒接": "Decline", "挂断": "Hang up", "接听": "Accept",
         // 照 iOS 原生：键盘默认收起，用这个按钮切换。
@@ -2020,9 +2020,9 @@ private struct OkReply: Decodable { let ok: Bool }
 private struct RouteTestReply: Decodable { let ok: Bool; let requested_at: Double }
 
 /// 版本号是否不低于 minimum（按数字逐段比较，1.3.35 > 1.3.9）。
-/// 语音线路的显示名：cn 是经阿里云中转到香港节点的国内线路，其余显示线路名大写（US1、HK…）。
+/// 语音线路的显示名：cn 是国内节点（阿里云），其余显示线路名大写（US1、HK…）。
 @MainActor func voiceRouteLabel(_ route: String, _ lang: LanguageManager) -> String {
-    route == "cn" ? lang.t("国内（阿里云中转）") : route.uppercased()
+    route == "cn" ? lang.t("国内节点（阿里云）") : route.uppercased()
 }
 
 func versionAtLeast(_ version: String?, _ minimum: String) -> Bool {

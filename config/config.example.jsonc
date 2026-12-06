@@ -51,7 +51,7 @@
       "ws_path": "/ws-hk"
     }
   },
-  // 中转线路（可选）：Windows 中转机上跑 tools/relay_win，板子的 SIP 和语音先到它，再原样转给 node 指定的节点。
+  // 中转线路（可选）：Windows 中转机上跑 tools/node_win（SimVoice 国内节点），板子的 SIP 和语音先到它，再原样转给 node 指定的节点。
   // App 里多一条可选线路；host 必须是 IP（中转机按 IP 收），node 是上面的节点名。
   "voice_relays": {
     "cn": {"host": "203.0.113.50", "node": "hk"}

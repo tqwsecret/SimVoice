@@ -1,0 +1,151 @@
+// SimVoice 国内节点（Windows）：装在阿里云 Windows 上，开机自动在后台运行，带一个查看状态的窗口。
+//
+// 选了「国内节点」线路的板子，通话信令和声音都先到这台机器（国内，家宽到这里很稳），
+// 再由它原样交给背后的语音节点处理（Windows 上跑不了交换机软件，所以只做转发）。
+// 节点给这条线路的网关端点设了 media_address=本机 IP，板子才会把声音发到这里。
+//
+// 一个 exe 两种身份：
+//   - 双击打开：状态窗口（要管理员）。第一次打开自动安装到 C:\ProgramData\SimVoiceNode、放行防火墙、
+//     建一个开机启动的计划任务（SYSTEM 身份，不用登录也运行）并启动它。
+//   - --background：计划任务启动的后台转发，没有窗口；状态写 status.json，日志写 node.log，窗口读它们显示。
+//
+// 不需要任何账号、密钥。同目录（C:\ProgramData\SimVoiceNode）放 relay.json 可覆盖默认配置。
+//
+// 编译：bash tools/node_win/build.sh
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+const version = "1.1.0"
+
+// 运行状态：后台进程每 5 秒写一次，窗口读它显示。
+type status struct {
+	Version   string `json:"version"`
+	Since     int64  `json:"since"`
+	Updated   int64  `json:"updated"`
+	Target    string `json:"target"`
+	TargetIP  string `json:"target_ip"`
+	Sessions  int64  `json:"sessions"`
+	In1m      int64  `json:"in_1m"`
+	Out1m     int64  `json:"out_1m"`
+	InTotal   int64  `json:"in_total"`
+	OutTotal  int64  `json:"out_total"`
+	Dropped   int64  `json:"dropped"`
+	FailPorts []int  `json:"fail_ports,omitempty"`
+}
+
+func dataDir() string {
+	if base := os.Getenv("ProgramData"); base != "" {
+		return filepath.Join(base, "SimVoiceNode")
+	}
+	return filepath.Join(os.TempDir(), "SimVoiceNode")
+}
+
+func loadConfig(dir string) config {
+	cfg := defaults()
+	data, err := os.ReadFile(filepath.Join(dir, "relay.json"))
+	if err != nil {
+		return cfg
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		log.Printf("relay.json 格式不对，用默认配置：%v", err)
+		return defaults()
+	}
+	log.Printf("已读取 relay.json")
+	return cfg
+}
+
+// 日志文件超过 1 MB 就只留后一半，免得一直长。
+type capped struct {
+	path string
+	f    *os.File
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if info, err := c.f.Stat(); err == nil && info.Size() > 1<<20 {
+		c.f.Close()
+		if data, err := os.ReadFile(c.path); err == nil {
+			_ = os.WriteFile(c.path, data[len(data)/2:], 0o644)
+		}
+		c.f, _ = os.OpenFile(c.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	}
+	return c.f.Write(p)
+}
+
+func writeJSON(path string, value any) {
+	data, _ := json.Marshal(value)
+	tmp := path + ".tmp"
+	if os.WriteFile(tmp, data, 0o644) == nil {
+		_ = os.Rename(tmp, path)
+	}
+}
+
+// 后台转发：一直运行，定时写状态。
+func runBackground(console bool) {
+	dir := dataDir()
+	_ = os.MkdirAll(dir, 0o755)
+	logPath := filepath.Join(dir, "node.log")
+	f, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err == nil {
+		var w io.Writer = &capped{path: logPath, f: f}
+		if console {
+			w = io.MultiWriter(w, os.Stderr)
+		}
+		log.SetOutput(w)
+	}
+	log.SetFlags(log.Ldate | log.Ltime)
+	log.Printf("SimVoice 国内节点 %s 启动", version)
+	cfg := loadConfig(dir)
+	r := startRelay(cfg)
+	st := status{Version: version, Since: time.Now().Unix(), Target: cfg.Target}
+	statusPath := filepath.Join(dir, "status.json")
+	type sample struct{ at time.Time; in, out int64 }
+	var history []sample
+	for {
+		now := time.Now()
+		in, out := r.in.Load(), r.out.Load()
+		history = append(history, sample{now, in, out})
+		for len(history) > 1 && now.Sub(history[0].at) > time.Minute {
+			history = history[1:]
+		}
+		st.Updated = now.Unix()
+		if ip := r.target.get(); ip != nil {
+			st.TargetIP = ip.String()
+		} else {
+			st.TargetIP = "正在解析…"
+		}
+		st.Sessions = r.sessions.Load()
+		st.In1m, st.Out1m = in-history[0].in, out-history[0].out
+		st.InTotal, st.OutTotal = in, out
+		st.Dropped = r.dropped.Load()
+		r.mu.Lock()
+		st.FailPorts = append([]int(nil), r.failed...)
+		r.mu.Unlock()
+		writeJSON(statusPath, st)
+		if now.Second() < 5 && now.Minute()%10 == 0 {
+			log.Printf("运行中：最近 1 分钟 板子→节点 %d 包，节点→板子 %d 包，当前 %d 个来访地址", st.In1m, st.Out1m, st.Sessions)
+		}
+		time.Sleep(5 * time.Second)
+	}
+}
+
+func main() {
+	for _, arg := range os.Args[1:] {
+		if arg == "--background" {
+			runBackground(false)
+			return
+		}
+		if arg == "--console" {
+			runBackground(true)
+			return
+		}
+	}
+	runGUI()
+}
