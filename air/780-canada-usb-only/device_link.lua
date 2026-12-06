@@ -23,7 +23,10 @@ function M.set_heartbeat(seconds)
     if type(seconds) == "number" and seconds >= 10 and seconds <= 3600 then hb_ms = seconds * 1000 end
 end
 
-local function run(host, ticket)
+local function run(base, ticket)
+    local api_route = require "api_route"
+    local host, port, hostport = api_route.host_port(base)
+    if not host then return false end
     generation = generation + 1
     local mine = generation
     local head, upgraded, pending = "", false, ""
@@ -87,9 +90,9 @@ local function run(host, ticket)
         end
     end)
     if not netc then return false end
-    -- TLS 并校验主控证书（server_ca.lua）：参数依次为 本地端口、是否 UDP、是否 TLS、
-    -- keepalive 三项（用默认）、服务器 CA。
-    socket.config(netc, nil, false, true, nil, nil, nil, require("server_ca"))
+    -- TLS 并校验主控证书（直连 server_ca.lua，国内中转 relay_ca.lua）：参数依次为 本地端口、是否 UDP、
+    -- 是否 TLS、keepalive 三项（用默认）、服务器 CA。
+    socket.config(netc, nil, false, true, nil, nil, nil, api_route.ca(base) or require("server_ca"))
 
     -- 网络换了（USB 桥接接上或断开）：这条连接已经没用，马上重连。
     local on_network = function() if mine == generation then sys.publish(TOPIC_INNER, "failed") end end
@@ -108,8 +111,9 @@ local function run(host, ticket)
     end
 
     local established = false
-    if socket.connect(netc, host, 443) and wait_for("online", STEP_TIMEOUT_MS)
-        and socket.tx(netc, "GET /v1/device/link HTTP/1.1\r\nHost: " .. host
+    -- 只有「连不上」才算这条路不通（交给 api_route 决定要不要换中转）；连上了但升级被拒是别的问题。
+    local online = socket.connect(netc, host, port) and wait_for("online", STEP_TIMEOUT_MS)
+    if online and socket.tx(netc, "GET /v1/device/link HTTP/1.1\r\nHost: " .. hostport
             .. "\r\nAuthorization: Bearer " .. ticket
             .. "\r\nConnection: Upgrade\r\nUpgrade: simvoice-link\r\n\r\n")
         and wait_for("upgraded", STEP_TIMEOUT_MS) then
@@ -135,16 +139,17 @@ local function run(host, ticket)
     socket.close(netc)
     socket.release(netc)
     log.warn("LINK", "DOWN", established and "after_up" or "connect_failed")
+    if not online then api_route.report(base, "net") end
     sys.publish(M.TOPIC, "down")
     return established
 end
 
 -- 用 poll 拿到的一次性票据开连接。票据不写日志。
-function M.open(host, ticket)
+function M.open(base, ticket)
     if running then return end
     running = true
     sys.taskInit(function()
-        local ok, result = pcall(run, host, ticket)
+        local ok, result = pcall(run, base, ticket)
         running = false
         if not ok then
             up = false

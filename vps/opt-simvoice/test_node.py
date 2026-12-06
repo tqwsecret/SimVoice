@@ -183,6 +183,22 @@ password=appsecretvalue1
         finally:
             node_sync.subprocess.run = real
 
+    def test_relay_gateway_gets_media_address(self):
+        # 走阿里云中转的网关：SDP 报中转 IP；其余网关不带 media_address。
+        policy = {'device_endpoints': {'1': '1001', '2': '1102'}, 'endpoints': {'1003': {}},
+                  'relay_endpoints': {'1102': '203.0.113.50'}}
+        data = node_ingest.voice_endpoints(policy, self.endpoint_conf())
+        by_name = {item['endpoint']: item for item in data['gateways']}
+        self.assertEqual(by_name['1102']['media_address'], '203.0.113.50')
+        self.assertNotIn('media_address', by_name['1001'])
+        text = node_sync.render_endpoints(data)
+        section = text.split('[1102]')[1].split('[auth-1102]')[0]
+        self.assertIn('media_address=203.0.113.50', section)
+        self.assertNotIn('media_address', text.split('[1001]')[1].split('[auth-1001]')[0])
+        by_name['1102']['media_address'] = '1.2.3.4\n[evil]'
+        with self.assertRaises(ValueError):
+            node_sync.render_endpoints(data)
+
     def test_five_digit_web_endpoint_renders(self):
         data = dict(gateways=[dict(endpoint='1001', username='1001', password='gatewaysecret1', dtmf_mode='info')],
                     apps=[dict(endpoint='1003', username='1003', password='appsecretvalue1', dtmf_mode='rfc4733')],

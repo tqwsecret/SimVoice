@@ -117,7 +117,7 @@ if [ -x "$LUAC" ]; then
       nm="$(cd "$ROOT" && XD_BOARD=$board "$LUA_BIN" tools/tests/test_net_manager.lua 2>&1 | tail -1)"
       [ "$nm" = "ALL OK" ] && ok "上网管理模拟测试通过（${board}）" || no "上网管理模拟测试失败（${board}）：$nm"
     done
-    for t in test_sip_recovery test_voice_route test_log_gen; do
+    for t in test_sip_recovery test_voice_route test_log_gen test_api_route; do
       out="$(cd "$ROOT" && "$LUA_BIN" tools/tests/$t.lua 2>&1)"
       if [ $? -eq 0 ]; then ok "$t 通过"; else no "$t 失败：$(echo "$out" | tail -1)"; fi
     done

@@ -189,7 +189,7 @@ enum L10n {
         "录音路径未准备好，请重新拨打": "Recording path not ready; please redial",
         "正在录音…": "Recording…",
         "通话记录保存失败": "Couldn't save call history",
-        "取消静音": "Unmute", "静音": "Mute", "听筒": "Earpiece", "扬声器": "Speaker", "蓝牙": "Bluetooth",
+        "取消静音": "Unmute", "国内（阿里云中转）": "China (Aliyun relay)", "静音": "Mute", "听筒": "Earpiece", "扬声器": "Speaker", "蓝牙": "Bluetooth",
         "停止录音": "Stop recording", "录音": "Record",
         "拒接": "Decline", "挂断": "Hang up", "接听": "Accept",
         // 照 iOS 原生：键盘默认收起，用这个按钮切换。
@@ -976,7 +976,7 @@ struct RouteTestBar: View {
                 Text(lang.t("线路测速"))
                 Spacer()
                 if let test {
-                    Text("\(deviceNetworkLabel(test.net)) → \((test.route ?? "").uppercased())  \(verdict(test.score))")
+                    Text("\(deviceNetworkLabel(test.net)) → \(voiceRouteLabel(test.route ?? "", lang))  \(verdict(test.score))")
                         .foregroundStyle(color(test.score))
                         .font(.subheadline.weight(.semibold))
                 }
@@ -2020,6 +2020,11 @@ private struct OkReply: Decodable { let ok: Bool }
 private struct RouteTestReply: Decodable { let ok: Bool; let requested_at: Double }
 
 /// 版本号是否不低于 minimum（按数字逐段比较，1.3.35 > 1.3.9）。
+/// 语音线路的显示名：cn 是经阿里云中转到香港节点的国内线路，其余显示线路名大写（US1、HK…）。
+@MainActor func voiceRouteLabel(_ route: String, _ lang: LanguageManager) -> String {
+    route == "cn" ? lang.t("国内（阿里云中转）") : route.uppercased()
+}
+
 func versionAtLeast(_ version: String?, _ minimum: String) -> Bool {
     guard let version else { return false }
     let a = version.split(separator: ".").map { Int($0) ?? 0 }
@@ -5255,7 +5260,7 @@ struct SettingsView: View {
                                 }
                             })) {
                             ForEach(device.routes ?? [], id: \.self) { route in
-                                Text(route.uppercased()).tag(route)
+                                Text(voiceRouteLabel(route, lang)).tag(route)
                             }
                         }
                         .disabled(!store.connected || store.busy || voice.hasCall)
@@ -6563,7 +6568,12 @@ struct AddDeviceFlow: View {
                 Section {
                     Text(lang.t("没能自动连上。请到「设置 → 无线局域网」连上 \(hotspot)，密码是 \(hotspotPassword)，再回到这里点「我已连上」。"))
                         .font(.footnote)
-                    Button(lang.t("我已连上")) { launch { await reachBoard() } }.disabled(running)
+                    Button(lang.t("我已连上")) {
+                        launch {
+                            let result = await reachBoard(hotspotName: hotspot)
+                            if !result.ok, let error = result.error { failure = error }
+                        }
+                    }.disabled(running)
                 }
             }
             Section {

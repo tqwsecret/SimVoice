@@ -104,6 +104,35 @@ class DeviceTests(unittest.TestCase):
             self.assertEqual(server.voice_route_of("hk.example.test"), "hk")
             self.assertEqual(server.voice_route_of("unknown.example.test"), "us1")
 
+    def test_relay_route(self):
+        """中转线路（cn = 阿里云 → hk 节点）：板子拿中转 IP，App 拿 hk 节点，策略里标出要改语音地址的端点。"""
+        from unittest import mock
+        routes = dict(server.VOICE_ROUTES, hk="hk.example.test", cn="203.0.113.50")
+        relays = {"cn": dict(host="203.0.113.50", node="hk")}
+        with mock.patch.object(server, "VOICE_ROUTES", routes), \
+                mock.patch.object(server, "VOICE_RELAYS", relays), \
+                mock.patch.object(server, "RETIRED_VOICE_HOSTS", ()):
+            server.init(self.path)
+            db = sqlite3.connect(self.path)
+            db.execute("UPDATE device SET sip_endpoint='1101' WHERE id=1")
+            db.commit(); db.close()
+            item = lambda: next(x for x in self.call("devices")[1]["items"] if x["id"] == 1)
+            self.assertIn("cn", item()["routes"])
+            status, body = self.call("devices/1/route", {"route": "cn"})
+            self.assertEqual((status, body["sip_host"]), (200, "hk.example.test"))
+            self.assertEqual((item()["route"], item()["sip_host"]), ("cn", "hk.example.test"))
+            self.assertEqual(self.call("device/poll", {"ready": True}, token=self.legacy_token)[1]["sip_server"],
+                             "203.0.113.50")
+            self.call("device/sip-state", {"sip_up": True, "sip_host": "203.0.113.50"}, token=self.legacy_token)
+            self.assertTrue(item()["route_ready"])
+            db = sqlite3.connect(self.path); db.row_factory = sqlite3.Row
+            self.assertEqual(server._policy_data(db)["relay_endpoints"], {"1101": "203.0.113.50"})
+            db.close()
+            self.call("devices/1/route", {"route": "hk"})
+            db = sqlite3.connect(self.path); db.row_factory = sqlite3.Row
+            self.assertEqual(server._policy_data(db)["relay_endpoints"], {})
+            db.close()
+
     def test_route_test_report(self):
         """板子上报线路测速：存下来，设备列表给出丢包、延迟和 0–100 分；坏数据拒收。"""
         item = lambda: next(x for x in self.call("devices")[1]["items"] if x["id"] == 1)

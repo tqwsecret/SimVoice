@@ -3,7 +3,7 @@
 -- Luatools 烧录时要在 main.lua 开头读到写死的 PROJECT 和 VERSION（否则报「合并失败」）；
 -- 真正用的 PROJECT 在下面按板型覆盖（远程升级靠它区分 780 和 8000 的升级包）。
 PROJECT = "simvoice_forwarder"
-VERSION = "2.4.14"
+VERSION = "2.4.17"
 
 -- 【业务出口守卫】必须最先安装：早于 sys、config 和任何可能缓存 socket/http 函数的模块（见 net_guard.lua）。
 -- Wi‑Fi / 桥接 / 4G 由 net_manager 选一条当业务出口；4G 按卡策略放行（见 sim_policy.lua）。
@@ -289,12 +289,14 @@ sys.taskInit(function()
     pcall(function() model = tostring(hmeta.model() or "") end)
     model = model:gsub("[^%w%._-]", ""):sub(1, 40)
     -- 8000 带 platform=air8000；780 带 dtmf=1（本机是 DTMF 补丁底层时），主控据此只给配套的升级包。
-    local check_url = config.APP_API_URL .. "/v1/fota/check?model=" .. model
+    -- 主控地址每次检查时现取（api_route：直连不通会改走国内中转）。
+    local api_route = require "api_route"
+    local check_path = "/v1/fota/check?model=" .. model
         .. (board.platform and ("&platform=" .. board.platform)
             or ((cc ~= nil and type(cc.sendDtmf) == "function") and "&dtmf=1" or "")) .. "&"
     if config.FOTA_PROBE_ONCE == true then
         -- probe=1：主控只回「有没有新版本」，不发升级包正文。
-        local url = check_url .. "probe=1&imei=" .. tostring(mobile.imei() or "") .. "&project_key=simvoice"
+        local url = api_route.base() .. check_path .. "probe=1&imei=" .. tostring(mobile.imei() or "") .. "&project_key=simvoice"
             .. "&firmware_name=" .. PROJECT .. "_LuatOS-SoC_" .. rtos.bsp() .. "&version=" .. VERSION
         local code = http.request("GET", url, {["Authorization"] = "Bearer " .. config.APP_DEVICE_TOKEN}, nil,
             {adapter = current_adapter(), timeout = 30000}).wait()
@@ -313,7 +315,7 @@ sys.taskInit(function()
     sys.waitUntil("FOTA_CHECK_NOW", 5 * 60 * 1000)
     local opts = {
         -- 末尾的 & 是必须的：libfota2 会把 imei / project_key / firmware_name / version 拼在后面。
-        url = check_url,
+        url = api_route.base() .. check_path,
         -- 自己传 IMEI：不走 libfota2 默认的「按型号查设备标识」，老底包更稳。
         imei = tostring(mobile.imei() or ""),
         -- 自建服务器不用合宙项目 key，但 libfota2 要求这个字段非空。
@@ -336,6 +338,10 @@ sys.taskInit(function()
             return
         end
         log.info("FOTA", "检查远程升级，当前版本", VERSION)
+        -- libfota2 只在 url_done 为空时把 imei/version 拼到 URL 后面；每次换地址都要清掉，否则第二次起的检查不带 IMEI。
+        opts.url = api_route.base() .. check_path
+        opts.url_done = nil
+        opts.server_cert = api_route.ca(opts.url) or require("server_ca")
         fota_set_state("checking")
         fota_checking = true
         fota_gen = fota_gen + 1

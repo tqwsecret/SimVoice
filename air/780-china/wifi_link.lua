@@ -261,8 +261,11 @@ local function trial_inner(ssid, pwd, source, rev)
             warn("ASSOCIATED_OTHER_SSID", now_ssid)
             ok = false
         end
+        -- 连上 Wi‑Fi（拿到 IP、SSID 对）就保存，主控验证不过也不回滚（2026-12-07 起）：
+        -- 家里网络到主控偶尔不通（晚上国际线路丢包、主控换地址），不该因此退回旧 Wi‑Fi、甚至没网。
+        -- 主控连不上由 api_route 自动改走另一条线路。代价：登录页 Wi‑Fi 也会被保存，需要时在 App/辅助工具里改。
         if ok and not verify_server() then
-            ok = false
+            warn("SERVER_UNVERIFIED", source, ssid, "keep wifi")
             M.last_trial_reason = "no_server"
         end
     end

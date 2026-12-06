@@ -47,6 +47,11 @@ def render_endpoints(endpoints):
                     or not re.fullmatch(r'[A-Za-z0-9_-]{8,128}', item['password']) \
                     or not re.fullmatch(r'[a-z0-9_]{1,20}', item['dtmf_mode']):
                 raise ValueError('invalid endpoint %r' % item.get('endpoint'))
+            media = item.get('media_address')
+            if media is not None and not re.fullmatch(r'[0-9]{1,3}(\.[0-9]{1,3}){3}', str(media)):
+                raise ValueError('invalid media_address %r' % item.get('endpoint'))
+            # 走中转线路（阿里云）的网关：SDP 里报中转 IP，板子的语音发往中转机，由它转给本节点。
+            media_line = 'media_address=%s\n' % media if media else ''
             name = item['endpoint']
             out.append(f'''
 [{name}]
@@ -63,7 +68,7 @@ force_rport=yes
 rewrite_contact=yes
 dtmf_mode={item['dtmf_mode']}
 rtp_timeout=90
-[auth-{name}]
+{media_line}[auth-{name}]
 type=auth
 auth_type=userpass
 username={item['username']}

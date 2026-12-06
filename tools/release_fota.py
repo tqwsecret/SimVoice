@@ -53,7 +53,7 @@ def validate_scripts(scripts, regenerated_config=False):
     subs = [p.name for p in scripts.iterdir() if p.is_dir()]
     if subs:
         raise SystemExit("脚本目录里有子目录，Luatools 会展开导致烧录失败：%s" % ", ".join(subs))
-    required = ["main.lua", "board_profile.lua", "server_ca.lua", "app_sms.lua", "net_manager.lua",
+    required = ["main.lua", "board_profile.lua", "server_ca.lua", "app_sms.lua", "net_manager.lua", "api_route.lua", "relay_ca.lua",
                 "voice_bridge.lua", "usb_bridge.lua", "sim_policy.lua", "wifi_link.lua",
                 "log_tap.lua", "log_upload.lua", "config.lua"]
     missing = [name for name in required if not (scripts / name).is_file()]

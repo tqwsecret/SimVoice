@@ -43,6 +43,8 @@ def voice_endpoints(policy, conf_dir=ASTERISK):
     # 网页版 WebRTC 端点（3001 起）单独一类：节点要用 WSS 传输 + DTLS/ICE，不能当普通 App 端点渲染。
     web = set((policy.get('web_endpoints') or {}).values())
     apps = set(policy.get('endpoints') or {}) - web
+    # 走中转线路（阿里云）的网关：节点在 SDP 里报中转 IP，板子的语音先到中转机再转来。
+    relays = policy.get('relay_endpoints') or {}
     result = dict(gateways=[], apps=[], web=[])
     for section in sections:
         name = section['_name']
@@ -52,9 +54,11 @@ def voice_endpoints(policy, conf_dir=ASTERISK):
         if not auth or not auth.get('password'):
             continue
         kind = 'gateways' if name in gateways else ('web' if name in web else 'apps')
-        result[kind].append(
-            dict(endpoint=name, username=auth.get('username', name), password=auth['password'],
-                 dtmf_mode=section.get('dtmf_mode', 'rfc4733')))
+        item = dict(endpoint=name, username=auth.get('username', name), password=auth['password'],
+                    dtmf_mode=section.get('dtmf_mode', 'rfc4733'))
+        if kind == 'gateways' and relays.get(name):
+            item['media_address'] = relays[name]
+        result[kind].append(item)
     return result
 
 

@@ -92,7 +92,7 @@ sort -u $REMOTE/deleted.txt -o $REMOTE/deleted.txt
 chmod 644 $REMOTE/deleted.txt"
     rebuild_manifest >/dev/null; echo "已从同步里删掉 ${NAME}（电脑上下一轮同步会删除 $WIN_ROOT\\${NAME}）"
     ;;
-  clean) "$0" rm "${1:?用法：clean 名字}"; ;;
+  clean) bash "$0" rm "${1:?用法：clean 名字}"; ;;
   status)
     ssh -o BatchMode=yes "$HOST" "grep -h 'winsync-hb/$KEY' $API_LOG 2>/dev/null | tail -n 5 | awk -F'|' '{split(\$3,a,\" \"); print \$1, \$2, a[2]}' | sed 's#/v1/winsync-hb/$KEY##'; echo; head -1 $REMOTE/manifest.txt 2>/dev/null || echo '（还没推送过）'"
     ;;

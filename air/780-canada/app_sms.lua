@@ -3,6 +3,7 @@ local M = {}
 local cfg = require "config"
 local transport = require "sms_transport"
 local device_link = require "device_link"
+local api_route = require "api_route"   -- 直连主控不通时自动走国内中转
 local board = require "board_profile"
 -- 没有 Wi‑Fi 的板子（780）用空壳：上报的 Wi‑Fi 版本、信号为空，Wi‑Fi 下发一律忽略。
 local wifi_link = board.wifi and require "wifi_link" or {
@@ -117,8 +118,10 @@ end
 -- 返回 decoded, code 两个值：code 用于区分「服务端明确拒绝这条内容」与「临时故障」。
 local function request(route, value, timeout)
     value.device_key = device_key()
-    local code, _, body = util_http.fetch(timeout or 15000, "POST", cfg.APP_API_URL .. "/v1/device/" .. route,
+    local base = api_route.base()
+    local code, _, body = util_http.fetch(timeout or 15000, "POST", base .. "/v1/device/" .. route,
         {["Content-Type"]="application/json", ["Authorization"]="Bearer " .. cfg.APP_DEVICE_TOKEN}, json.encode(value))
+    api_route.report(base, code)
     wifi_link.report_http(type(code) == "number" and code > 0)
     net.note_http(code == 200)
     if code ~= 200 then return nil, code end
@@ -465,7 +468,7 @@ local function poll_once()
         if want_link and type(response.command) == "table" then
             link_last_try = nil
         elseif want_link and type(link.ticket) == "string" and #link.ticket > 0 and #link.ticket <= 128 then
-            device_link.open(cfg.APP_API_URL:match("^https://([^/]+)$"), link.ticket)
+            device_link.open(api_route.base(), link.ticket)
             -- 等连接结果，免得马上又开一轮长轮询
             sys.waitUntil(device_link.TOPIC, 45000)
         end

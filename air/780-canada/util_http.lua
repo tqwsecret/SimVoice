@@ -39,8 +39,13 @@ function util_http.fetch(timeout, method, url, headers, body)
     util_netled.blink(50, 50)
 
     log.debug("util_http.fetch", "开始请求", "id:", id)
-    -- https 一律校验主控证书（server_ca.lua）；校验不过 http.request 直接失败，不会把请求发给冒充的主控。
-    local ca = url:sub(1, 8) == "https://" and require("server_ca") or nil
+    -- https 一律校验主控证书（直连 server_ca.lua，国内中转 relay_ca.lua）；校验不过 http.request 直接失败，
+    -- 不会把请求发给冒充的主控。
+    local ca = nil
+    if url:sub(1, 8) == "https://" then
+        local api_route = require("api_route")
+        ca = api_route.ca(url) or require("server_ca")
+    end
     res_code, res_headers, res_body = http.request(method, url, headers, body, opts, ca).wait()
     log.debug("util_http.fetch", "请求结束", "id:", id, "code:", res_code, "desc:", luat_http_code_desc[res_code])
 

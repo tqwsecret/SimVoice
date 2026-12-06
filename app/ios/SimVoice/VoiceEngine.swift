@@ -1362,14 +1362,16 @@ struct ActiveCallView: View {
     // / 圆的大小由外面按可用宽高算出来（小屏 52、Pro Max 可到 74）。
     /// `active` = 正在生效的开关（录音中、外放中）：图标与文字变成红/亮色，一眼能看出状态。
     @ViewBuilder private func control(_ title: String, _ symbol: String, size: CGFloat,
-                                      active: Bool = false,
+                                      active: Bool = false, selected: Bool = false,
                                       _ action: @escaping () -> Void) -> some View {
+        // selected：和系统电话一样，打开的开关（扬声器、静音）整个圆变成实心白、图标变深色。
         Button(action: action) {
             VStack(spacing: 7) {
                 Image(systemName: symbol).font(.system(size: size * 0.33, weight: .medium))
-                    .foregroundStyle(active ? Color.red : Color("BrandWash"))
+                    .foregroundStyle(active ? Color.red : (selected ? Color.black.opacity(0.85) : Color("BrandWash")))
                     .frame(width: size, height: size)
-                    .background(Circle().fill(active ? Color.red.opacity(0.22) : Color("BrandWash").opacity(0.20)))
+                    .background(Circle().fill(active ? Color.red.opacity(0.22)
+                                              : (selected ? Color.white : Color("BrandWash").opacity(0.20))))
                 Text(title).font(.caption2)
                     .foregroundStyle(active ? Color.red : Color("BrandWash").opacity(0.88))
                     .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.8)
@@ -1479,12 +1481,11 @@ struct ActiveCallView: View {
                         } else {
                             // 已接通（以及正在拨出）：第一排 静音/扬声器/蓝牙，第二排 空位/挂断/键盘。
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 18) {
-                                control(lang.t(voice.muted ? "取消静音" : "静音"),
-                                        voice.muted ? "mic.slash.fill" : "mic.fill", size: controlSize) { voice.toggleMute() }
-                                // 扬声器/听筒用不同图标（外放=三格波纹，听筒=一格），否则看不出当前在哪一档。
-                                control(lang.t(voice.speaker ? "听筒" : "扬声器"),
-                                        voice.speaker ? "speaker.wave.3.fill" : "speaker.wave.1.fill",
-                                        size: controlSize) { voice.toggleSpeaker() }
+                                // 文字固定不变，开没开看按钮是不是实心白（系统电话的做法）；文字跟着状态变反而看不懂。
+                                control(lang.t("静音"), "mic.slash.fill", size: controlSize,
+                                        selected: voice.muted) { voice.toggleMute() }
+                                control(lang.t("扬声器"), "speaker.wave.3.fill", size: controlSize,
+                                        selected: voice.speaker) { voice.toggleSpeaker() }
                                 control(lang.t("蓝牙"), "headphones", size: controlSize) { voice.useBluetooth() }
                                 // 本机录音随 Linphone 一起去掉了（WebRTC 没有现成的录音接口）；
                                 // 通话录音由服务器按「录音」设置完成。这里留空位，保持挂断键在中间。

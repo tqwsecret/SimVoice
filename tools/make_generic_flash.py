@@ -37,7 +37,7 @@ AIR8000W = {
     "soc": "LuatOS-SoC_V2056_Air8000_13.soc",
     "model": "Air8000W",
     "keep": ["APP_API_URL", "APP_DEVICE_TOKEN", "SIP_SERVER", "SIP_PORT", "SIP_TARGET", "SIP_RTP_PORT",
-             "SIP_AUDIO_TIMEOUT_MS", "SIP_RING_TIMEOUT_MS", "SNTP_INTERVAL"],
+             "SIP_AUDIO_TIMEOUT_MS", "SIP_RING_TIMEOUT_MS", "SNTP_INTERVAL", "APP_RELAY_URL"],
     "defaults": {
         "APP_SMS_ENABLE": True, "SIP_ENABLE": True, "BOOT_NOTIFY": False, "SIM_TYPE": "", "PIN_CODE": "",
         # Wi‑Fi 留空：开机自动开热点配网（SimVoice-<IMEI后4位>，密码 12345678）。
@@ -45,6 +45,8 @@ AIR8000W = {
         # 远程升级打开：主控按 IMEI 登记了升级包才会下发（tools/release_fota.py air8000w --publish --imei ...）。
         "FOTA_ENABLE": True, "FOTA_PROBE_ONCE": False,
         "BOARD_PROFILE": "air8000",
+        # 国内板子：阿里云中转（地址 APP_RELAY_URL 沿用大陆板的统一配置）为主线路，直连美国主控为备用（api_route.lua）。
+        "APP_RELAY_FIRST": True,
     },
 }
 

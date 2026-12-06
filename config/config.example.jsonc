@@ -51,6 +51,11 @@
       "ws_path": "/ws-hk"
     }
   },
+  // 中转线路（可选）：Windows 中转机上跑 tools/relay_win，板子的 SIP 和语音先到它，再原样转给 node 指定的节点。
+  // App 里多一条可选线路；host 必须是 IP（中转机按 IP 收），node 是上面的节点名。
+  "voice_relays": {
+    "cn": {"host": "203.0.113.50", "node": "hk"}
+  },
   // 已停用的语音地址：数据库里残留时，启动会迁回 us1
   "retired_voice_hosts": ["retired.example.test", "198.51.100.40"],
   // 语音节点同步设置时登录主控用的账号

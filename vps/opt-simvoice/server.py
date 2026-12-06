@@ -165,6 +165,15 @@ def normalize_sms_number(raw, mcc):
 
 # 语音节点：美国是主控，也是默认节点。网关和 App 账号由 node_sync 自动同步到每个节点，所以任何 SIM 都能选任何节点。
 VOICE_ROUTES = dict(SITE["voice_routes"])
+# 中转线路（如 cn = 阿里云）：板子的 SIP 和语音先到中转机（tools/relay_win），再原样转给某个节点。
+# 线路地址填中转机 IP（板子连它）；App 仍直接用那个节点（中转机上没有 Asterisk）。
+# 节点给这条线路的网关端点设 media_address=中转 IP，板子的语音就发往中转机、不再直接出境。
+VOICE_RELAYS = {name: dict(host=info["host"], node=info["node"])
+                for name, info in (SITE.get("voice_relays") or {}).items()
+                if isinstance(info, dict) and re.fullmatch(r"[0-9]{1,3}(\.[0-9]{1,3}){3}", str(info.get("host") or ""))
+                and info.get("node") in VOICE_ROUTES and name not in VOICE_ROUTES}
+for _name, _relay in VOICE_RELAYS.items():
+    VOICE_ROUTES[_name] = _relay["host"]
 # 旧 App 只会发 us；停用名单里的地址开机时迁回 us1。
 VOICE_ROUTE_ALIASES = {"us": "us1"}
 RETIRED_VOICE_HOSTS = tuple(SITE["retired_voice_hosts"])
@@ -221,6 +230,23 @@ def store_route_test(db, device, data, now=None):
     record = dict(route=voice_route_of(host), net=net, sent=sent, received=received, avg=avg, max=maximum)
     db.execute("UPDATE device SET route_test=?,route_test_at=? WHERE id=?",
                (json.dumps(record), time.time() if now is None else now, device))
+
+
+def voice_app_host(route):
+    """App 打这条线路时连哪台节点：中转线路连它背后的节点，其余就是线路本身。"""
+    relay = VOICE_RELAYS.get(route)
+    return VOICE_ROUTES[relay["node"]] if relay else VOICE_ROUTES[route]
+
+
+def relay_endpoints(db):
+    """走中转线路的网关端点 → 中转 IP（节点据此给端点设 media_address）。"""
+    hosts = {relay["host"] for relay in VOICE_RELAYS.values()}
+    if not hosts:
+        return {}
+    marks = ",".join("?" * len(hosts))
+    return {row["sip_endpoint"]: row["sip_server"] for row in db.execute(
+        "SELECT sip_endpoint, sip_server FROM device WHERE sip_endpoint IS NOT NULL AND sip_server IN (%s)" % marks,
+        tuple(sorted(hosts)))}
 
 
 def voice_routes_for(endpoint):
@@ -609,7 +635,7 @@ def list_devices(db, now=None, owner_id=None):
                           # 语音线路：App 打电话连 sip_host，设置页按 routes 显示可选项。
                           route=voice_route_of(row["sip_server"]),
                           routes=voice_routes_for(row["sip_endpoint"]),
-                          sip_host=VOICE_ROUTES[voice_route_of(row["sip_server"])],
+                          sip_host=voice_app_host(voice_route_of(row["sip_server"])),
                           route_ready=voice_route_ready(row, bool(row["seen"] and now - row["seen"] < 90)),
                           # 刚因为连不上而自动切回时，这里是连不上的线路名，App 据此提示。
                           route_failed=row["route_failed"] if row["route_failed_at"]
@@ -956,6 +982,7 @@ def _policy_data(db, admin_id=1):
         owner_log = {}
     return dict(version=1, admin=int(admin_id), accounts=accounts, devices=devices,
                 device_endpoints=device_endpoints, endpoints=endpoints, web_endpoints=web_endpoints,
+                relay_endpoints=relay_endpoints(db),
                 push_tokens=push_tokens, owner_log=owner_log)
 
 def policy_snapshot(db, admin_id=1):
@@ -3921,7 +3948,9 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                                 raise ValueError("线路无效")
                             select_voice_route(db, target, route)
                             db.commit()
-                            self.reply(200, dict(ok=True, route=route, sip_host=VOICE_ROUTES[route]))
+                            # 中转线路靠策略里的 relay_endpoints 让节点改语音地址：切线路要马上同步。
+                            write_policy(path, voice_root, owner_id)
+                            self.reply(200, dict(ok=True, route=route, sip_host=voice_app_host(route)))
                             return
                         # /v1/devices/{id}/route-test：App 手动测速。板子收到后测 10 秒，结果照常经 route-test 上报。
                         # 15 秒内重复点不重新计时；requested_at 是服务器时间，App 拿它判断结果是不是这次测的。
@@ -4249,7 +4278,11 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                         db.execute("UPDATE device SET imei=? WHERE id=? AND (imei IS NULL OR imei='') AND claimed=0",
                                    (imei, device))
                 store_sip_state(db, device, data)
-                report_route_failure(db, path, device, check_route_switch(db, device))
+                failed_route = check_route_switch(db, device)
+                report_route_failure(db, path, device, failed_route)
+                if failed_route:
+                    db.commit()
+                    write_policy(path, voice_root, owner_id)
                 # 定时关机（2.4.5 起）：板子报现在是不是按计划开着飞行模式。没报（老脚本）就不动。
                 quiet_fly = data.get("quiet_fly")
                 if quiet_fly in (0, 1) and not isinstance(quiet_fly, bool):
@@ -4491,7 +4524,11 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                 # 网络切换时 SIP 会重新注册，这里顺带更新网络，App 不用等下一次 poll。
                 store_device_hardware(db, device, data)
                 net_mode.store_device_state(db, device, data)
-                report_route_failure(db, path, device, check_route_switch(db, device))
+                failed_route = check_route_switch(db, device)
+                report_route_failure(db, path, device, failed_route)
+                if failed_route:
+                    db.commit()
+                    write_policy(path, voice_root, owner_id)
                 db.commit()
                 self.reply(200, dict(ok=True))
             elif self.path == "/v1/device/log":

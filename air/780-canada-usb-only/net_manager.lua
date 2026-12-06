@@ -9,6 +9,7 @@ local M = {}
 
 local board = require "board_profile"
 local guard = require "net_guard"
+local api_route = require "api_route"   -- 直连 / 国内中转
 local policy = require "sim_policy"
 local wifi_link = board.wifi and require "wifi_link" or nil
 local bridge = require "usb_bridge"
@@ -136,9 +137,16 @@ function M.probe(net)
     last_probe[net] = ticks()
     local started = ticks()
     local body = json.encode({imei = imei_fn(), device_key = key_fn(), nonce = tostring(started)})
-    local code = guard.request(ADAPTER[net], "POST", config.APP_API_URL .. "/v1/device/net-probe",
-        {["Content-Type"] = "application/json", ["Authorization"] = "Bearer " .. config.APP_DEVICE_TOKEN},
-        body, 20000, server_ca)
+    local function try(base)
+        return guard.request(ADAPTER[net], "POST", base .. "/v1/device/net-probe",
+            {["Content-Type"] = "application/json", ["Authorization"] = "Bearer " .. config.APP_DEVICE_TOKEN},
+            body, 20000, api_route.ca(base) or server_ca)
+    end
+    -- 用当前这条路（直连或国内中转）；连不上记一笔，连续几次就换另一条（api_route）。
+    -- Wi‑Fi 试连验证会探 4 次：直连到美国不通时，第 4 次就走中转了。
+    local base = api_route.base()
+    local code = try(base)
+    api_route.report(base, code)
     if code == 200 then
         verified[net] = ticks()
         M.note_server()
