@@ -7,6 +7,9 @@
 #   bash tools/downloads.sh push some.soc --user me@example.com       # 只给这个账号（放 user-<id>/）
 #   bash tools/downloads.sh ls [--user 邮箱]                          # 看现在有哪些文件
 #   bash tools/downloads.sh rm <相对路径> [--user 邮箱]               # 删掉（辅助工具那边不再更新它，本地文件保留）
+#   bash tools/downloads.sh share <相对路径> --user 邮箱 [--hours 72] [--max 5]   # 生成临时下载链接（不用登录就能下）
+#   bash tools/downloads.sh shares --user 邮箱                        # 看这个账号的临时链接和下载次数
+#   bash tools/downloads.sh unshare <编号> --user 邮箱                # 提前撤销一条链接
 #
 # 主控上目录是 SIMVOICE_DOWNLOADS（默认 /var/lib/simvoice/downloads），只有主控程序能读，网页上直接访问不到。
 set -euo pipefail
@@ -29,11 +32,13 @@ scope_dir() {
 }
 
 cmd="${1:-ls}"; shift || true
-SRC=""; AS=""; EMAIL=""
+SRC=""; AS=""; EMAIL=""; HOURS=72; MAX=5
 while [ $# -gt 0 ]; do
   case "$1" in
     --as) AS="$2"; shift 2 ;;
     --user) EMAIL="$2"; shift 2 ;;
+    --hours) HOURS="$2"; shift 2 ;;
+    --max) MAX="$2"; shift 2 ;;
     *) SRC="$1"; shift ;;
   esac
 done
@@ -69,5 +74,18 @@ case "$cmd" in
     case "$SRC" in *..*|/*) echo "路径不对"; exit 2 ;; esac
     ssh -o BatchMode=yes "$HOST" "rm -rf '$DEST/$SRC' && echo 已删除：$SCOPE/$SRC"
     ;;
-  *) sed -n 2,10p "$0"; exit 2 ;;
+  share|shares|unshare)
+    # 临时链接（vps/opt-simvoice/download_share.py）：以 simvoice 身份改库，链接只在这里显示一次。
+    [ -n "$EMAIL" ] || { echo "要加 --user 邮箱"; exit 2; }
+    case "$cmd" in
+      share) [ -n "$SRC" ] || { echo "用法：share <相对路径> --user 邮箱"; exit 2; }; ARGS=(create --file "$SRC" --hours "$HOURS" --max "$MAX") ;;
+      shares) ARGS=(list) ;;
+      unshare) [[ "$SRC" =~ ^[0-9]+$ ]] || { echo "用法：unshare <编号> --user 邮箱"; exit 2; }; ARGS=(revoke --id "$SRC") ;;
+    esac
+    API_HOST="$(python3 tools/configure.py get api.host)"
+    ssh -o BatchMode=yes "$HOST" "set -a; . /etc/simvoice.env; set +a
+      runuser -u simvoice -- env SIMVOICE_DOWNLOADS='$BASE' python3 /opt/simvoice/download_share.py \
+        --db \"\$SIMVOICE_APP_DB\" --email $(printf '%q' "$EMAIL") --host $(printf '%q' "$API_HOST") $(printf '%q ' "${ARGS[@]}")"
+    ;;
+  *) sed -n 2,13p "$0"; exit 2 ;;
 esac

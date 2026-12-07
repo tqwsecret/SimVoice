@@ -12,6 +12,7 @@ import auth
 import device_link
 import device_admin
 import device_log
+import download_share
 import ip_isp
 import message_trash
 import net_mode
@@ -31,7 +32,7 @@ import subprocess
 import threading
 import uuid
 import time
-from urllib.parse import urlsplit, parse_qs, unquote
+from urllib.parse import urlsplit, parse_qs, unquote, quote
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -2342,6 +2343,7 @@ def init(path, owner_email=None):
         net_mode.migrate(db)
         # 诊断日志（2.3.0 起）：开关列和日志表。
         device_log.migrate(db)
+        download_share.migrate(db)
         db.execute("CREATE TABLE IF NOT EXISTS relay (owner_id INTEGER PRIMARY KEY, host TEXT NOT NULL, seen REAL, "
                    "name TEXT, version TEXT)")
         # 老配置（site_config 写死一台中转机 + relay_state 心跳）：迁成管理员账号（id 最小的 admin）的中转机。
@@ -3507,6 +3509,24 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
             full = download_files(owner).get(rel)
             if not full:
                 self.reply(404, {"error": "没有这个文件"}); return
+            self.send_download(full)
+
+        def range_start(self):
+            """请求的起始字节（没带 Range 或格式不对 = 0）。"""
+            match = re.match(r"bytes=(\d+)-(\d*)$", (self.headers.get("Range") or "").strip())
+            return int(match.group(1)) if match else 0
+
+        def range_length(self, size):
+            """这次请求要发多少字节（和 send_download 的 Range 解析一致；越界按 0）。"""
+            match = re.match(r"bytes=(\d+)-(\d*)$", (self.headers.get("Range") or "").strip())
+            if not match:
+                return size
+            start = int(match.group(1))
+            end = min(int(match.group(2)), size - 1) if match.group(2) else size - 1
+            return max(end - start + 1, 0) if start < size else 0
+
+        def send_download(self, full, filename=None):
+            """发一个文件，支持 Range（断点续传）。filename 给了就让浏览器按这个名字存。返回实际发出的字节数。"""
             try:
                 size = os.path.getsize(full)
                 handle = open(full, "rb")
@@ -3523,18 +3543,22 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                         self.send_header("Content-Range", "bytes */%d" % size)
                         self.send_header("Content-Length", "0")
                         self.end_headers()
-                        return
+                        return 0
                     code = 206
                 self.send_response(code)
                 self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Content-Length", str(end - start + 1))
                 self.send_header("Accept-Ranges", "bytes")
                 self.send_header("Cache-Control", "no-store")
+                if filename:
+                    plain = "".join(c if c.isascii() and (c.isalnum() or c in "._-") else "_" for c in filename)
+                    self.send_header("Content-Disposition", "attachment; filename=\"%s\"; filename*=UTF-8''%s"
+                                     % (plain, quote(filename)))
                 if code == 206:
                     self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
                 self.end_headers()
                 handle.seek(start)
-                left = end - start + 1
+                left = sent = end - start + 1
                 try:
                     while left > 0:
                         chunk = handle.read(min(left, 1 << 16))
@@ -3544,6 +3568,7 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                         left -= len(chunk)
                 except (BrokenPipeError, ConnectionResetError, TimeoutError):
                     pass
+                return sent - left
 
         def relay_map_request(self):
             """中转程序每 20 秒来拿对照表，同时登记自己（账号登录，和 App 一样）。
@@ -3582,9 +3607,43 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
             result.update(interval=20, host=host, name=name)
             self.reply(200, result)
 
+        def share_download(self):
+            """临时分享链接（不用登录）：限时限次，见 download_share.py。打不开时给一行中文原因。"""
+            token = urlsplit(self.path).path[len("/v1/share/"):]
+            with connect(path) as db:
+                row, reason = download_share.check(db, token)
+                full = download_share.owner_file(DOWNLOADS, row["owner_id"], row["rel"]) if row else None
+                if row and not full:
+                    reason = "文件已不在下载区"
+                # 续传（Range 不从 0 开始）不记次数，但总共发出的字节不能超过「次数 × 文件大小」，
+                # 否则一直从第 1 字节开始请求就能无限下载。
+                size = os.path.getsize(full) if full else 0
+                if not reason and not download_share.within_budget(row, size, self.range_length(size)):
+                    reason = "下载次数已用完"
+                if not reason and self.range_start() == 0 and not download_share.count_download(db, row["id"]):
+                    reason = "下载次数已用完"
+                db.commit()
+            if reason:
+                raw = (reason + "\n").encode("utf-8")
+                self.send_response(404 if reason == "链接无效" else 410)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            print("SHARE_DOWNLOAD id=%d start=%d" % (row["id"], self.range_start()), flush=True)
+            sent = self.send_download(full, os.path.basename(row["rel"])) or 0
+            with connect(path) as db:
+                download_share.add_bytes(db, row["id"], sent)
+                db.commit()
+
         def do_GET(self):
             if urlsplit(self.path).path == "/v1/privacy":
                 self.privacy_page()
+                return
+            if urlsplit(self.path).path.startswith("/v1/share/"):
+                self.share_download()
                 return
             if urlsplit(self.path).path == "/v1/relay/map":
                 self.relay_map_request()
