@@ -18,6 +18,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                        action: #selector(toggleAwake), keyEquivalent: "")
     private let recordItem = NSMenuItem(title: text("桥接时记录短信和通话", "Record SMS and Calls While Bridging"),
                                         action: #selector(toggleRecord), keyEquivalent: "")
+    private let accountItem = NSMenuItem(title: "", action: #selector(accountClicked), keyEquivalent: "")
+    private let syncItem = NSMenuItem(title: text("同步升级脚本和烧录包", "Sync Scripts and Firmware"), action: #selector(syncClicked), keyEquivalent: "")
     private let portItem = NSMenuItem(title: text("串口", "Serial Port"), action: nil, keyEquivalent: "")
     private let menu = NSMenu()
     private var pendingMenu: DispatchWorkItem?
@@ -61,6 +63,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(loginItem)
         menu.addItem(awakeItem)
         menu.addItem(recordItem)
+        menu.addItem(.separator())
+        menu.addItem(accountItem)
+        menu.addItem(syncItem)
+        refreshAccount()
         menu.addItem(.separator())
         let version = NSMenuItem(title: "SimVoice Bridge \(appVersion)", action: nil, keyEquivalent: "")
         version.isEnabled = false
@@ -300,6 +306,81 @@ final class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func toggleLoginFromWindow() { toggleLogin() }
+
+    // 账号：不登录只能桥接、看日志、配 Wi‑Fi；登录后才能同步升级脚本和烧录包。
+    private func refreshAccount() {
+        if let login = AccountSync.current() {
+            accountItem.title = text("退出登录（\(login.email)）", "Sign Out (\(login.email))")
+            syncItem.isHidden = false
+        } else {
+            accountItem.title = text("登录 SimVoice 账号…", "Sign In to SimVoice…")
+            syncItem.isHidden = true
+        }
+        accountItem.target = self
+        syncItem.target = self
+    }
+
+    @objc private func accountClicked() {
+        if AccountSync.current() != nil {
+            AccountSync.logout()
+            refreshAccount()
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = text("登录 SimVoice 账号", "Sign In to SimVoice")
+        alert.informativeText = text("登录后可以同步升级脚本和烧录包。", "Sign in to sync scripts and firmware.")
+        let server = NSTextField(frame: NSRect(x: 0, y: 56, width: 260, height: 24))
+        server.placeholderString = text("主控域名", "Server address")
+        server.stringValue = defaults.string(forKey: "accountServer") ?? ""
+        let email = NSTextField(frame: NSRect(x: 0, y: 28, width: 260, height: 24))
+        email.placeholderString = text("邮箱", "Email")
+        let password = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        password.placeholderString = text("密码", "Password")
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 80))
+        [server, email, password].forEach { box.addSubview($0) }
+        alert.accessoryView = box
+        alert.addButton(withTitle: text("登录", "Sign In"))
+        alert.addButton(withTitle: text("取消", "Cancel"))
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        defaults.set(server.stringValue, forKey: "accountServer")
+        let (host, mail, secret) = (server.stringValue, email.stringValue, password.stringValue)
+        Task { @MainActor in
+            do {
+                _ = try await AccountSync.login(server: host, email: mail, password: secret)
+                self.refreshAccount()
+            } catch {
+                self.showNotice(error.localizedDescription)
+            }
+        }
+    }
+
+    @objc private func syncClicked() {
+        syncItem.isEnabled = false
+        syncItem.title = text("正在同步…", "Syncing…")
+        Task { @MainActor in
+            defer {
+                self.syncItem.isEnabled = true
+                self.syncItem.title = text("同步升级脚本和烧录包", "Sync Scripts and Firmware")
+                self.refreshAccount()
+            }
+            do {
+                let (total, changed) = try await AccountSync.sync { _ in }
+                self.addLog("[Sync] \(total) files, \(changed) updated")
+                self.showNotice(text("同步完成：\(total) 个文件，更新 \(changed) 个。", "Done: \(total) files, \(changed) updated."))
+                NSWorkspace.shared.open(AccountSync.destination)
+            } catch {
+                self.showNotice(error.localizedDescription)
+            }
+        }
+    }
+
+    private func showNotice(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = message
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
 
     @objc private func toggleAwake() {
         defaults.set(!defaults.bool(forKey: "keepAwake"), forKey: "keepAwake")

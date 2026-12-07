@@ -233,5 +233,16 @@ class FrameTests(unittest.TestCase):
         self.assertIn(xb.detect_system(), ("windows", "macos", "linux", "synology", "fnos"))
 
 
+class SyncManifestTest(unittest.TestCase):
+    def test_manifest_skips_comments_and_escapes(self):
+        import simvoice_sync
+        text = "# v 1\n# mirror https://x\n" + "a" * 64 + "  ok/file.soc\n" + "b" * 64 + "  ../evil\n" + "c" * 64 + "  /abs\n"
+        self.assertEqual(simvoice_sync.parse_manifest(text), [("a" * 64, "ok/file.soc")])
+
+    def test_server_forced_https(self):
+        import simvoice_sync
+        self.assertEqual(simvoice_sync.normalize_server("http://a.example.test/"), "https://a.example.test")
+
+
 if __name__ == "__main__":
     unittest.main()

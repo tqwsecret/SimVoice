@@ -617,7 +617,12 @@ def run_session(port):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="让 USB 连接的板子用这台设备的网络")
+    # login / sync / logout：登录后同步升级脚本和烧录包（见 simvoice_sync.py）；不登录只能桥接。
+    if len(sys.argv) > 1 and sys.argv[1] in ("login", "sync", "logout"):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import simvoice_sync
+        sys.exit(simvoice_sync.main(sys.argv[1:]))
+    parser = argparse.ArgumentParser(description="让 USB 连接的板子用这台设备的网络；login / sync / logout 子命令见 simvoice_sync.py")
     parser.add_argument("--port", help="指定串口，默认自动查找")
     parser.add_argument("--status-file", help="把运行状态写到这个文件")
     parser.add_argument("--verbose", action="store_true")

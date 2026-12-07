@@ -6,7 +6,7 @@ BRIDGE="$HERE/../.."
 STAGE="$BRIDGE/../bin/fnos-SimVoiceBridge"
 rm -rf "$STAGE"; mkdir -p "$STAGE/app"
 cp -R "$HERE/cmd" "$HERE/config" "$HERE/manifest" "$STAGE/"
-cp "$BRIDGE/simvoice_bridge.py" "$STAGE/app/"
+cp "$BRIDGE/simvoice_bridge.py" "$BRIDGE/simvoice_sync.py" "$STAGE/app/"
 cp "$HERE/../synology/icon.png" "$STAGE/ICON.PNG"
 cp "$HERE/../synology/icon.png" "$STAGE/ICON_256.PNG"
 if command -v fnpack >/dev/null; then

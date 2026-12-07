@@ -21,6 +21,7 @@ command -v python3 >/dev/null || { echo "没有 python3，请先安装"; exit 1;
 modprobe cdc_acm 2>/dev/null || true
 mkdir -p "$FOLDER"
 cp "$SOURCE" "$FOLDER/simvoice_bridge.py"
+cp "$(dirname "$SOURCE")/simvoice_sync.py" "$FOLDER/simvoice_sync.py"
 cat > "$UNIT" <<UNIT
 [Unit]
 Description=SimVoice USB bridge

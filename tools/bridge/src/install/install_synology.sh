@@ -20,6 +20,7 @@ PYTHON="$(command -v python3 || true)"
 [ -n "$PYTHON" ] || { echo "没有 python3，请先在套件中心安装 Python 3"; exit 1; }
 mkdir -p "$FOLDER"
 cp "$SOURCE" "$FOLDER/simvoice_bridge.py"
+cp "$(dirname "$SOURCE")/simvoice_sync.py" "$FOLDER/simvoice_sync.py"
 cat > "$SCRIPT" <<SCRIPT
 #!/bin/sh
 # 群晖部分机型默认不加载 USB 串口驱动，这里按需加载。

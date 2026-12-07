@@ -61,6 +61,7 @@ def main():
     package = io.BytesIO()
     with tarfile.open(fileobj=package, mode="w:gz") as tar:
         add(tar, "simvoice_bridge.py", (BRIDGE / "simvoice_bridge.py").read_bytes())
+        add(tar, "simvoice_sync.py", (BRIDGE / "simvoice_sync.py").read_bytes())
     output = BRIDGE.parent / "bin" / "SimVoiceBridge-synology.spk"
     output.parent.mkdir(exist_ok=True)
     empty = b"#!/bin/sh\nexit 0\n"

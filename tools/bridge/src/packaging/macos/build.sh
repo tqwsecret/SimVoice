@@ -18,7 +18,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$OUT"
 python3 "$ROOT/vps/scripts/configure.py" speed-servers swift > "$WORK/Servers.generated.swift"
 for arch in arm64 x86_64; do
     xcrun swiftc -O -swift-version 5 -target "$arch-apple-macos13" -framework IOKit \
-        "$HERE/BridgeCore.swift" "$HERE/SpeedTest.swift" "$WORK/Servers.generated.swift" "$HERE/main.swift" -o "$WORK/bridge-$arch"
+        "$HERE/BridgeCore.swift" "$HERE/SpeedTest.swift" "$HERE/AccountSync.swift" "$WORK/Servers.generated.swift" "$HERE/main.swift" -o "$WORK/bridge-$arch"
 done
 lipo -create "$WORK/bridge-arm64" "$WORK/bridge-x86_64" -output "$APP/Contents/MacOS/SimVoiceBridge"
 
