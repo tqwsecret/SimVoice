@@ -98,6 +98,8 @@ class LinkHub:
         self.links = {}
         self.listener = None
         self.stopped = threading.Event()
+        # 设备行 → 下发给网关的 SIP 地址。server.py 换成 sip_target（勾了阿里云中转且中转机在线时是中转机 IP）。
+        self.target = lambda row: row["sip_server"]
 
     # ------------------------------------------------------------- 给 server.py 用
     def issue(self, device, net, sip_server, push=False):
@@ -302,7 +304,13 @@ class LinkHub:
             queued |= {row[0] for row in db.execute(
                 "SELECT id FROM device WHERE wifi_rev IS NOT NULL AND wifi_rev IS NOT wifi_applied_rev "
                 "AND ','||COALESCE(net_caps,'')||',' LIKE '%,wifi,%'")}
-            servers = dict(db.execute("SELECT id, sip_server FROM device WHERE id IN (%s)" % marks, tuple(links)))
+            try:
+                rows = db.execute("SELECT id, sip_server, voice_relay FROM device WHERE id IN (%s)" % marks,
+                                  tuple(links)).fetchall()
+            except sqlite3.OperationalError:   # 老库还没有 voice_relay 列
+                rows = db.execute("SELECT id, sip_server, 0 AS voice_relay FROM device WHERE id IN (%s)" % marks,
+                                  tuple(links)).fetchall()
+            servers = {row[0]: self.target({"sip_server": row[1], "voice_relay": row[2]}) for row in rows}
             tests = dict(db.execute("SELECT id, route_test_requested_at FROM device WHERE id IN (%s) "
                                     "AND route_test_requested_at > ?" % marks, tuple(links) + (time.time() - ROUTE_TEST_TTL,)))
         now = time.time()

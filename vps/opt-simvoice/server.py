@@ -4865,7 +4865,9 @@ if __name__ == "__main__":
     if VOICE_RELAY_HOST:
         threading.Thread(target=relay_watch_loop, args=(path, voice_root, owner_id), daemon=True).start()
     try:
-        LINK_HUB = device_link.LinkHub(path).start()
+        LINK_HUB = device_link.LinkHub(path)
+        LINK_HUB.target = sip_target   # 长连接推送的线路也要考虑阿里云中转（含中转机掉线时自动直连）
+        LINK_HUB.start()
     except OSError as error:
         # 起不来也不影响现有功能：设备拿不到票据，继续长轮询。
         print("startup: device link disabled: %s" % error)

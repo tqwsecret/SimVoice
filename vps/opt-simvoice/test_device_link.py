@@ -212,6 +212,23 @@ class LinkHubTests(unittest.TestCase):
         self.assertEqual(conn.recv(1), b"r")
         conn.close()
 
+    def test_push_follows_relay_target(self):
+        # 勾了阿里云中转：推送的是 server 算出的目标（中转机 IP），不是库里的节点域名。
+        self.hub.target = lambda row: "203.0.113.50" if row["voice_relay"] else row["sip_server"]
+        db = self.db()
+        db.execute("UPDATE device SET sip_server='hk.example.com', voice_relay=0 WHERE id=1"); db.commit(); db.close()
+        conn, head = open_link(self.hub, self.hub.issue(1, "usb", "hk.example.com", push=True))
+        self.assertEqual(self.read_line(conn, head.split(b"\r\n\r\n", 1)[1]), b"shk.example.com\n")
+        db = self.db()
+        db.execute("UPDATE device SET voice_relay=1 WHERE id=1"); db.commit(); db.close()
+        self.hub.sweep()
+        self.assertEqual(self.read_line(conn), b"s203.0.113.50\n")
+        self.hub.sweep()   # 没变化不再推
+        conn.settimeout(0.3)
+        with self.assertRaises(OSError):
+            conn.recv(1)
+        conn.close()
+
     def test_push_skips_bad_address_and_falls_back_to_ring(self):
         conn, head = open_link(self.hub, self.hub.issue(1, "usb", None, push=True))
         self.assertEqual(head.split(b"\r\n\r\n", 1)[1], b"")
