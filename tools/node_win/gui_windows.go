@@ -125,12 +125,9 @@ func startTask() error { return runHidden("schtasks", "/run", "/tn", taskName) }
 
 func stopTask() error {
 	err := runHidden("schtasks", "/end", "/tn", taskName)
-	for i := 0; i < 20; i++ { // 等进程真的退出、端口释放
-		if _, running := readStatus(); !running {
-			break
-		}
-		time.Sleep(250 * time.Millisecond)
-	}
+	time.Sleep(time.Second) // 等进程真的退出、端口释放
+	// 后台停了就不会再写 status.json；删掉旧的，免得窗口和安装把刚停的当成「还在运行」。
+	_ = os.Remove(filepath.Join(dataDir(), "status.json"))
 	return err
 }
 
@@ -172,7 +169,9 @@ func install() []string {
 	notes = append(notes, removeOldVersion()...)
 	self, _ := os.Executable()
 	target := installedExe()
+	upgraded := false
 	if !strings.EqualFold(filepath.Clean(self), filepath.Clean(target)) && fileHash(self) != fileHash(target) {
+		upgraded = true
 		_ = stopTask() // 旧版在跑时文件被占用，先停
 		data, err := os.ReadFile(self)
 		if err == nil {
@@ -189,7 +188,8 @@ func install() []string {
 	if err := openFirewall(loadConfig(dir)); err != nil {
 		notes = append(notes, "放行 Windows 防火墙失败："+err.Error())
 	}
-	if _, running := readStatus(); !running {
+	// 刚升级时 status.json 还是旧进程几秒前写的，看着像「在运行」：升级后一律重新启动。
+	if _, running := readStatus(); upgraded || !running {
 		if err := startTask(); err != nil {
 			notes = append(notes, "启动失败："+err.Error())
 		}
@@ -381,7 +381,8 @@ func runGUI() {
 					Label{Text: "密码："}, LineEdit{AssignTo: &passEdit, PasswordMode: true},
 					Label{Text: "中转机名字："}, LineEdit{AssignTo: &nameEdit, Text: "阿里云北京", ToolTipText: "App 里显示为「经中转（名字）」"},
 					Label{Text: "公网 IP："}, LineEdit{AssignTo: &ipEdit, CueBanner: "一般留空（自动识别）", ToolTipText: "云服务器的公网 IPv4；留空时主控按这台机器连过来的 IP 认"},
-					Label{AssignTo: &accountLabel, Text: "…", ColumnSpan: 2},
+					Label{AssignTo: &accountLabel, Text: "…", ColumnSpan: 4},
+					HSpacer{ColumnSpan: 2},
 					PushButton{AssignTo: &loginBtn, Text: "登录", OnClicked: func() {
 						server, email, password := serverEdit.Text(), emailEdit.Text(), passEdit.Text()
 						name, ip := nameEdit.Text(), ipEdit.Text()
