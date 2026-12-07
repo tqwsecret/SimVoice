@@ -230,7 +230,7 @@ if ssh -o ConnectTimeout=12 -o BatchMode=yes "$VPS" true 2>/dev/null; then
     [ -n "$host" ] && NODES="$NODES $host"
   done
   for node in $NODES; do
-    nhash="$(ssh -o ConnectTimeout=12 -o BatchMode=yes "root@$node" 'sha256sum /opt/simvoice/node_sync.py /opt/simvoice/voice_agi.py /opt/simvoice/quiet.py /etc/asterisk/simvoice-app-dialplan.conf 2>/dev/null' 2>/dev/null)"
+    nhash="$(ssh -o ConnectTimeout=12 -o BatchMode=yes "root@$node" 'd=/opt/simvoice; [ -d $d/vps/opt-simvoice ] && d=$d/vps/opt-simvoice; sha256sum $d/node_sync.py $d/voice_agi.py $d/quiet.py /etc/asterisk/simvoice-app-dialplan.conf 2>/dev/null' 2>/dev/null)"
     if [ -z "$nhash" ]; then wr "节点 $node 连不上，没检查"; continue; fi
     for pair in "node_sync.py:$SRV/node_sync.py" "voice_agi.py:$SRV/voice_agi.py" "quiet.py:$SRV/quiet.py" "simvoice-app-dialplan.conf:$ROOT/vps/etc-asterisk/simvoice-app-dialplan.conf"; do
       n="${pair%%:*}"; lf="${pair#*:}"

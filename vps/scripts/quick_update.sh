@@ -97,6 +97,14 @@ else
     git -C "$SRC_DIR" reset --hard origin/main 2>&1 | tail -1 | tee -a "$UPDATE_LOG"
   fi
   NEW_HEAD="$(git -C "$SRC_DIR" rev-parse --short HEAD)"
+  # 运行副本 tools/quick_update.sh 也按需刷新（下次运行生效）。
+  if [ -f "$SRC_DIR/vps/scripts/quick_update.sh" ] && ! cmp -s "$SRC_DIR/vps/scripts/quick_update.sh" "$APP_DIR/tools/quick_update.sh"; then
+    install -d -m 755 "$APP_DIR/tools"
+    cp "$SRC_DIR/vps/scripts/quick_update.sh" "$APP_DIR/tools/.quick_update.sh.new" \
+      && chmod 755 "$APP_DIR/tools/.quick_update.sh.new" \
+      && mv -f "$APP_DIR/tools/.quick_update.sh.new" "$APP_DIR/tools/quick_update.sh" \
+      && log "已刷新运行副本 tools/quick_update.sh"
+  fi
   log "staging 已对齐 origin/main=$NEW_HEAD"
 
   for f in "$SRC_DIR/$STAGE"/*.py "$SRC_DIR/$STAGE"/*.sh; do
