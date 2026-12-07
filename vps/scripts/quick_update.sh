@@ -258,5 +258,7 @@ if [ $IS_CONTROLLER = 1 ] && [ -f "$ENV_FILE" ]; then
   done
 fi
 
+# 旧备份只留最近 5 份（自动更新每次都备份一份）
+ls -1d /root/simvoice-before-auto-* 2>/dev/null | sort | head -n -5 | while read -r old; do rm -rf -- "$old"; done
 log "更新完成 $NEW_HEAD"
 exit 0

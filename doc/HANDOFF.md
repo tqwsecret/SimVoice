@@ -53,19 +53,24 @@ doc/                 产品文档.md、HANDOFF.md、私密.md（本机）
 
 - [x] 阶段 1：目录整理（tools 只留 bridge、relay；其余脚本进 vps/scripts；配置进 vps/；文档合并成 4 份），删本地编译产物和旧备份；写本文档。
 - [x] 语音自动兜底：国内板子直连节点 3 分钟连不上 → 自动经中转连同一个节点；一小时后再试直连（`server.py` 的 `check_relay_fallback`，真板演练通过）。家用烧录包默认香港直连。
-- [x] Air8000W 2.4.19：Wi‑Fi 主机名改成 `SimVoice` + MAC 后 4 位（路由器里显示）。**还没发布升级包**（见第 6 节）。
-- [ ] 阶段 2：一键删除节点（删除时把选了它的卡迁回 us1；`retired_voice_hosts` + `nodes.json`）。
-- [ ] 阶段 3：iOS App 修复：登出按钮无效；打开 App 先闪"不在线"（握手完成前不要显示离线）；拨号时（未接通）就能开外放，接通后不能自动关掉。精简没用的功能（**先列清单给机主确认再删**）。App 显示 `relay_fallback`（"已自动经中转"）。
-- [ ] 阶段 4：网页版补全，做到和 App 一样能配全部内容：线路 / 中转选择、Wi‑Fi、定时关机、升级、重启、诊断日志、设备改名 / 转让 / 移除、测速。现在网页版只有短信、通话、联系人、通知、账号。
-- [ ] 阶段 5：辅助工具统一登录规则（macOS / 群晖 / 飞牛 / Linux 版补上）：不登录只能桥接、看日志、配 Wi‑Fi；登录后才能下载升级脚本和烧录包。
-- [ ] 以后：中转程序出 Linux 版（Go 交叉编译，去掉 Windows 专有的 GUI / 计划任务部分）；控制通道也走香港（板子 `api_route.lua` 从「直连 / 阿里云」两条改成「香港 → 阿里云 → 直连」列表，需要发升级包）。
+- [x] Air8000W 2.4.20：Wi‑Fi 主机名改成 `SimVoice` + MAC 后 4 位（路由器里显示）。已发布（家里板子先升，再发通用包）；读回值是 nil，是否生效看路由器设备列表。
+- [x] 阶段 2：一键删除节点（删除时把选了它的卡迁回 us1；`retired_voice_hosts` + `nodes.json`）。
+- [x] 阶段 3（精简功能除外，清单见第 6 节）：iOS App 修复：登出按钮无效；打开 App 先闪"不在线"（握手完成前不要显示离线）；拨号时（未接通）就能开外放，接通后不能自动关掉。精简没用的功能（**先列清单给机主确认再删**）。App 显示 `relay_fallback`（"已自动经中转"）。
+- [x] 阶段 4：网页版补全，做到和 App 一样能配全部内容：线路 / 中转选择、Wi‑Fi、定时关机、升级、重启、诊断日志、设备改名 / 转让 / 移除、测速。现在网页版只有短信、通话、联系人、通知、账号。
+- [x] 阶段 5：辅助工具统一登录规则（macOS / 群晖 / 飞牛 / Linux 版补上）：不登录只能桥接、看日志、配 Wi‑Fi；登录后才能下载升级脚本和烧录包。
+- [x] 中转程序 Linux 版（`tools/relay/install_linux.sh` + `--login`）。
+- [ ] 以后：控制通道也走香港（板子 `api_route.lua` 从「直连 / 阿里云」两条改成「香港 → 阿里云 → 直连」列表，需要发升级包）。
 
 ## 6. 当前待办 / 已知问题
 
-- Air8000W 2.4.19（主机名）已提交但未发布升级包。`wlan.hostname` 在 Air8000 固件上是否生效没有真机验证：发布后看板子日志里的 `WIFI HOSTNAME` 行和路由器设备列表。
+- Air8000W 2.4.20 已发布。`wlan.hostname` 设置后读回是 nil（三种写法都一样），是否生效要机主看路由器设备列表（应显示 `SimVoiceE610`）。不生效就是固件不支持，删掉这段即可。
+- 出厂烧录包里是 2.4.19 的脚本，新板子上线后会自动升到 2.4.20，暂不重打。
+- App 精简候选（**等机主确认再删**）：AI 摘要（SummarySheet）、翻译（TranslationSheet）、Telegram / 通知渠道（TelegramSettingsView、NotifyChannel*）、语音信箱（VoicemailView）、三个回收站页合一（TrashPage / MessageTrashPage / DeletionsPage）、同步页（SyncPage）、转让记录页（TransfersPage）、扫码填 IMEI（IMEIScanner*）。
+- 7766 的 App 注册香港一直「密码错误」：香港新机的 Asterisk 默认加载了 chan_sip，抢走 /ws。已在 `node_asterisk_setup.sh` 加 `noload => chan_sip.so` 并在香港执行；**还没用真 App 验证**，App 打开后看香港 `/var/log/asterisk/messages.log`。
+- us2 / us3：`node_remove.py` 已就绪（两台上都是 0 张卡），机主说先不动。
 - 出厂包含共享设备密钥：只用 `vps/scripts/downloads.sh push ... --user <机主邮箱>` 放到机主自己的下载区，**不要放 all/**，也不要进仓库。
 - us3 从本机 SSH 登不上（公钥不对）；如果它是 git 形态，目录调整后它的自动更新会停（运行副本被删）。计划删除 us3，删前问机主。
-- `.github/workflows/sanity.yml` 的路径还没跟着改（推送需要 GitHub 令牌带 `workflow` 权限，等机主授权）。
+- `.github/workflows/sanity.yml` 的路径还没跟着改：改好的补丁在本机，推送需要先运行 `gh auth refresh -h github.com -s workflow`。
 - 网店、翻墙等和本项目无关的服务也跑在香港节点上（443 由 nginx 按 SNI 分流），**不要动香港节点上非 SimVoice 的东西**。
 
 ## 7. 关键代码位置
@@ -87,3 +92,11 @@ doc/                 产品文档.md、HANDOFF.md、私密.md（本机）
 - 2026-12-07　服务端：国内板子直连失败 3 分钟自动经中转、一小时后再试直连（真板演练通过）。
 - 2026-12-07　Air8000W 2.4.19：Wi‑Fi 主机名 `SimVoice` + MAC 后 4 位；配网页默认英文。**未发升级包、未真机验证**；两个出厂包已用 2.4.19 重打并放进机主下载区。
 - 2026-12-07　目录：tools 只留 bridge、relay；脚本进 vps/scripts（服务器运行副本路径不变）；配置进 vps/；文档合并成 README / 产品文档 / 本文件 / 私密文档；删 CONTRIBUTING、NOTICE、SECURITY（要点并入 README）、一次性测试脚本、旧手工部署脚本。
+- 2026-12-07　一键删节点 `vps/opt-simvoice/node_remove.py <名> [--yes]`（选它的卡迁回 us1、拆隧道 / nginx 入口 / 公钥）。
+- 2026-12-07　iOS 1.1.2 (12)（已传 TestFlight）：修退出登录、打开先闪不在线、拨号时开外放接通后被关；显示「已自动经中转」。
+- 2026-12-07　网页版：经中转开关、线路测速、上网方式、诊断日志（开关 / 立即上传 / 查看）、转让和移除设备。**登录后的界面没实测**（需要机主密码）。
+- 2026-12-07　节点安装禁用 chan_sip（香港新机上它抢 /ws，App 注册密码错误）。
+- 2026-12-07　辅助工具：命令行 `simvoice_bridge.py login/sync/logout`，macOS 菜单「登录 / 同步」；不登录只桥接、看日志、配 Wi‑Fi。Windows 版原来就有。
+- 2026-12-07　中转 Linux 版（`--login` 命令行登录，systemd）。没在真 Linux 机上跑过，只编译和单测。
+- 2026-12-07　Air8000W 2.4.20 发布：家里板子 2.4.18 → 2.4.19 → 2.4.20，Wi‑Fi 在线、语音已注册；再发通用包。
+- 2026-12-07　自动更新只留最近 5 份 `/root/simvoice-before-auto-*`；主控旧备份已清理。
