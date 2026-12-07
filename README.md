@@ -30,7 +30,7 @@ iPhone App / 网页 ── HTTPS 443 ── 主控 API ──┘        （国�
 
 - **主控（只有一台）**：任意有公网 HTTPS 访问的 Linux（VPS，或有公网的群晖 / 飞牛），24 小时运行。负责账号鉴权、短信、通话记录、录音、升级、日志、网页版；同时也是一个语音节点（us1）。
 - **语音节点**：任意 Linux，`vps/scripts/node_install.sh --enroll` 一键加入；可随时增删（主控除外）。
-- **中转（可选）**：`tools/relay`，Windows 程序（双击安装，窗口里登录）或 Linux 程序（`sudo bash tools/relay/install_linux.sh 程序`，再 `simvoice-relay --login --server … --email …`），登录账号后按账号转发「板子 → 中转 → 板子选的节点」。国内板子直连节点不通时，主控会自动让它经中转（一小时后再试直连）。
+- **中转（可选）**：`tools/relay`，Windows 程序，登录账号后按账号转发「板子 → 中转 → 板子选的节点」。国内板子直连节点不通时，主控会自动让它经中转（一小时后再试直连）。
 - **板子**：只维护合宙 **Air8000W**（4G + Wi‑Fi）。Air780EHV / Air780EHN 已停止开发，保留最后稳定版脚本（`air/780-*`），不再发升级包。
 - **客户端**：iOS（SwiftUI + 自写 SIP over WebSocket + WebRTC）；网页版；安卓尚未实现。
 - **辅助工具**：`tools/bridge`，板子插 USB 借电脑上网、看日志、配 Wi‑Fi；支持 Windows、macOS、群晖、飞牛和普通 Linux。
@@ -42,7 +42,7 @@ air/8000-china/   Air8000W 板子脚本（唯一在维护的板型）
 air/780-*/        Air780 最后稳定版脚本（冻结，不再更新）
 app/ios/          iOS App（Xcode 工程）
 tools/bridge/     辅助工具：板子插 USB 借电脑上网、看日志、配 Wi‑Fi（Windows / macOS / 群晖 / 飞牛 / Linux）
-tools/relay/      中转程序（Windows + Linux）
+tools/relay/      中转程序（目前 Windows，以后加 Linux）
 vps/              服务端：Python API、Asterisk、nginx、systemd、网页版；vps/scripts 是安装、升级、发布、体检脚本
 doc/              产品文档、接续文档
 ```

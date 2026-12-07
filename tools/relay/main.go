@@ -25,7 +25,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"time"
 )
@@ -44,7 +43,7 @@ type status struct {
 	Account   string            `json:"account,omitempty"` // 已登录的「邮箱 @ 服务器」
 	Name      string            `json:"name,omitempty"`    // 主控记下的中转机名字
 	Host      string            `json:"host,omitempty"`    // 主控认定的本机公网 IP
-	Nodes     map[string]string `json:"nodes"`             // 线路名 → 节点域名
+	Nodes     map[string]string `json:"nodes"`  // 线路名 → 节点域名
 	Boards    []board           `json:"boards"`
 	Sessions  int64             `json:"sessions"`
 	In1m      int64             `json:"in_1m"`
@@ -58,12 +57,6 @@ type status struct {
 func dataDir() string {
 	if base := os.Getenv("ProgramData"); base != "" {
 		return filepath.Join(base, "SimVoiceRelay")
-	}
-	if dir := os.Getenv("SIMVOICE_RELAY_DIR"); dir != "" {
-		return dir
-	}
-	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
-		return "/var/lib/simvoice-relay"
 	}
 	return filepath.Join(os.TempDir(), "SimVoiceRelay")
 }
@@ -166,9 +159,6 @@ func main() {
 		if arg == "--background" {
 			runBackground(false)
 			return
-		}
-		if arg == "--login" {
-			os.Exit(cliLogin(os.Args[2:]))
 		}
 		if arg == "--console" {
 			runBackground(true)
