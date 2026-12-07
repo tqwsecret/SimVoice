@@ -13,10 +13,10 @@ jobs:
         with:
           python-version: "3.11"
       - name: Python 语法检查
-        run: python -m compileall -q vps/opt-simvoice tools bridge/src
+        run: python -m compileall -q vps/opt-simvoice vps/scripts tools/bridge/src
       - name: Shell 语法检查
         run: |
-          for f in tools/*.sh bridge/src/install/*.sh bridge/src/packaging/*/*.sh; do
+          for f in vps/scripts/*.sh tools/bridge/src/install/*.sh tools/bridge/src/packaging/*/*.sh tools/relay/*.sh; do
             echo "check $f"
             bash -n "$f"
           done
