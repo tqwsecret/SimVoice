@@ -28,8 +28,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("SimVoice 辅助工具")]
 [assembly: AssemblyProduct("SimVoice 辅助工具")]
 [assembly: AssemblyCompany("SimVoice")]
-[assembly: AssemblyVersion("1.7.0.0")]
-[assembly: AssemblyFileVersion("1.7.0.0")]
+[assembly: AssemblyVersion("1.8.0.0")]
+[assembly: AssemblyFileVersion("1.8.0.0")]
 
 namespace SimVoiceBridge
 {
@@ -160,7 +160,7 @@ namespace SimVoiceBridge
 
         public TcpLink(string target)
         {
-            string[] parts = target.Split(':');
+            string[] parts = target.Split(new[] { ':' });
             socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
             socket.NoDelay = true;
             socket.Connect(IPAddress.Parse(parts[0]), int.Parse(parts[1]));
@@ -595,7 +595,7 @@ namespace SimVoiceBridge
             this.testLink = testLink;
             this.allowPrivate = allowPrivate;
             this.dnsPort = dnsPort == 0 ? 53 : dnsPort;
-            dnsAddress = allowPrivate && testLink != null ? IPAddress.Parse(testLink.Split(':')[0]).GetAddressBytes() : new byte[] { 223, 5, 5, 5 };
+            dnsAddress = allowPrivate && testLink != null ? IPAddress.Parse(testLink.Split(new[] { ':' })[0]).GetAddressBytes() : new byte[] { 223, 5, 5, 5 };
         }
 
         bool Stopping { get { lock (gate) return stopRequested; } }
@@ -1948,7 +1948,7 @@ namespace SimVoiceBridge
                         }
                         catch { }
                     }
-                    site = string.IsNullOrEmpty(value) ? "https://user.example.test" : value.TrimEnd('/');
+                    site = string.IsNullOrEmpty(value) ? "https://user.example.test" : value.TrimEnd(new[] { '/' });
                 }
                 return site;
             }
@@ -2000,7 +2000,7 @@ namespace SimVoiceBridge
             if (!text.Contains("://")) text = "https://" + text;
             Uri uri;
             if (!Uri.TryCreate(text, UriKind.Absolute, out uri) || uri.Scheme != "https" || uri.Host == "") return null;
-            return ("https://" + uri.Authority + uri.AbsolutePath).TrimEnd('/');
+            return ("https://" + uri.Authority + uri.AbsolutePath).TrimEnd(new[] { '/' });
         }
 
         static string ReadError(WebException error)
@@ -2020,16 +2020,14 @@ namespace SimVoiceBridge
             catch (Exception) { return "连不上服务器"; }
         }
 
-        static string PostJson(string url, string token, Dictionary<string, string> body)
+        /// source 决定走哪条路：主站（系统证书）或中转（只认中转根证书），token 也从它带。
+        static string PostJson(Source source, string url, Dictionary<string, string> body, int timeoutMs)
         {
-            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
-            var request = (HttpWebRequest)WebRequest.Create(url);
+            var request = Open(source, url);
             request.Method = "POST";
             request.ContentType = "application/json";
-            request.Timeout = 30000;
-            request.ReadWriteTimeout = 30000;
-            request.UserAgent = "XVoiceHelper/" + AppVersion;
-            if (!string.IsNullOrEmpty(token)) request.Headers["Authorization"] = "Bearer " + token;
+            request.Timeout = timeoutMs;
+            request.ReadWriteTimeout = timeoutMs;
             byte[] raw = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(body));
             using (var stream = request.GetRequestStream()) stream.Write(raw, 0, raw.Length);
             using (var response = (HttpWebResponse)request.GetResponse())
@@ -2046,7 +2044,22 @@ namespace SimVoiceBridge
             if (email == "" || string.IsNullOrEmpty(password)) return "请填写邮箱和密码";
             try
             {
-                string text = PostJson(server + "/v1/auth/login", null, new Dictionary<string, string> { { "email", email }, { "password", password } });
+                var body = new Dictionary<string, string> { { "email", email }, { "password", password } };
+                string text;
+                try { text = PostJson(new Source(), server + "/v1/auth/login", body, 15000); }
+                catch (WebException error)
+                {
+                    // 主站回了话（密码错、限流）就照实说；连不上（夜里国际线路断）才改走中转。
+                    if (error.Response != null) return ReadError(error);
+                    var mirror = MirrorSource(server, null);
+                    if (mirror == null) return ReadError(error);
+                    try { text = PostJson(mirror, mirror.Base + "/v1/auth/login", body, 30000); }
+                    catch (WebException second)
+                    {
+                        if (second.Response != null) return ReadError(second);
+                        return "主站和中转都连不上（" + error.Status + " / " + second.Status + "）";
+                    }
+                }
                 var data = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(text);
                 object token;
                 if (data == null || !data.TryGetValue("token", out token) || !(token is string) || ((string)token).Length == 0) return "服务器回复看不懂";
@@ -2065,7 +2078,7 @@ namespace SimVoiceBridge
             if (server == null || token == null) return;
             ThreadPool.QueueUserWorkItem(delegate
             {
-                try { PostJson(server + "/v1/auth/logout", token, new Dictionary<string, string>()); } catch (Exception) { }
+                try { PostJson(new Source { Token = token }, server + "/v1/auth/logout", new Dictionary<string, string>(), 30000); } catch (Exception) { }
             });
         }
 
@@ -2076,9 +2089,27 @@ namespace SimVoiceBridge
         /// 一个下载来源：主站（正规证书）或中转（私有证书，只认主控告诉我们的那张根证书）。
         class Source
         {
-            public string Manifest, Files, Token;
+            public string Manifest, Files, Token, Base;
             public byte[] PinnedRoot;   // null = 用系统证书
             public string Label;
+        }
+
+        /// 这个服务器的中转入口：先用主站清单里给过的（这个账号自己的中转机），
+        /// 没有（第一次登录时主站就连不上）再用编译时内置的那个——只在登录的就是内置的那台主站时用。
+        static Source MirrorSource(string server, string token)
+        {
+            string url = null, ca = null;
+            if (Settings.Server == server && !string.IsNullOrEmpty(Settings.MirrorUrl) && !string.IsNullOrEmpty(Settings.MirrorCa))
+            { url = Settings.MirrorUrl; ca = Settings.MirrorCa; }
+            else if (BuiltinMirror.Url != "" && BuiltinMirror.Ca != "" && server == BuiltinMirror.Server)
+            { url = BuiltinMirror.Url; ca = BuiltinMirror.Ca; }
+            if (url == null) return null;
+            try
+            {
+                return new Source { Base = url, Manifest = url + "/v1/downloads/manifest", Files = url + "/v1/downloads/files/", Token = token,
+                                    PinnedRoot = Convert.FromBase64String(ca), Label = "中转" };
+            }
+            catch (FormatException) { return null; }
         }
 
         static HttpWebRequest Open(Source source, string url)
@@ -2232,17 +2263,9 @@ namespace SimVoiceBridge
             {
                 string server = Settings.Server;
                 sources.Add(new Source { Manifest = server + "/v1/downloads/manifest", Files = server + "/v1/downloads/files/", Token = token, Label = "主站" });
-                // 主站连不上时（夜里国际线路常断）走这个账号的中转机：地址和根证书是上次从主站清单里拿到的。
-                string mirror = Settings.MirrorUrl, ca = Settings.MirrorCa;
-                if (!string.IsNullOrEmpty(mirror) && !string.IsNullOrEmpty(ca))
-                {
-                    try
-                    {
-                        sources.Add(new Source { Manifest = mirror + "/v1/downloads/manifest", Files = mirror + "/v1/downloads/files/", Token = token,
-                                                 PinnedRoot = Convert.FromBase64String(ca), Label = "中转" });
-                    }
-                    catch (FormatException) { }
-                }
+                // 主站连不上时（夜里国际线路常断）走中转机：上次主站清单给的，没有就用内置的。
+                var mirror = MirrorSource(server, token);
+                if (mirror != null) sources.Add(mirror);
             }
             else
             {
@@ -2273,13 +2296,13 @@ namespace SimVoiceBridge
                 var changed = new List<string>();
                 var names = new List<string>();
                 string mirrorUrl = null, mirrorCa = null;
-                foreach (string raw in Encoding.UTF8.GetString(manifest).Split('\n'))
+                foreach (string raw in Encoding.UTF8.GetString(manifest).Split(new[] { '\n' }))
                 {
-                    string line = raw.Trim().TrimStart('﻿');
+                    string line = raw.Trim().TrimStart(new[] { '﻿' });
                     if (line.Length == 0) continue;
                     if (line.StartsWith("# v ")) { version = line.Substring(4).Trim(); continue; }
                     if (line.StartsWith("# mirror-ca ")) { mirrorCa = line.Substring(12).Trim(); continue; }
-                    if (line.StartsWith("# mirror ")) { mirrorUrl = line.Substring(9).Trim().TrimEnd('/'); continue; }
+                    if (line.StartsWith("# mirror ")) { mirrorUrl = line.Substring(9).Trim().TrimEnd(new[] { '/' }); continue; }
                     if (line.StartsWith("#")) continue;
                     string[] parts = line.Split(new[] { ' ', '\t' }, 2, StringSplitOptions.RemoveEmptyEntries);
                     if (parts.Length != 2) continue;
@@ -2289,7 +2312,7 @@ namespace SimVoiceBridge
                     string target = Path.Combine(folder, relative.Replace('/', '\\'));
                     try { if (File.Exists(target) && ShaFile(target) == hash) continue; }
                     catch (Exception) { }
-                    string url = source.Files + string.Join("/", relative.Split('/').Select(Uri.EscapeDataString));
+                    string url = source.Files + string.Join("/", relative.Split(new[] { '/' }).Select(Uri.EscapeDataString));
                     if (!Download(source, url, target + ".part", hash, relative)) { bad++; Say("没下好：" + relative + "（下次接着下）"); continue; }
                     changed.Add(target);
                     names.Add(relative);

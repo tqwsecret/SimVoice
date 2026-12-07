@@ -260,8 +260,29 @@ def speed_servers(config, language):
                            for n, h, m in nodes)
         return "// 由 tools/configure.py speed-servers 生成，不要手改。\nlet speedTestServers: [SpeedServer] = [\n%s,\n]\n" % items
     items = ",\n".join('            new SpeedServer("%s", "%s", %s)' % (n, h, "true" if m else "false") for n, h, m in nodes)
+    server, url, ca = builtin_mirror(config)
     return ("// 由 tools/configure.py speed-servers 生成，不要手改。\nnamespace SimVoiceBridge\n{\n    static class SpeedServers\n    {\n"
-            "        public static readonly SpeedServer[] All = {\n%s\n        };\n    }\n}\n" % items)
+            "        public static readonly SpeedServer[] All = {\n%s\n        };\n    }\n"
+            "    // 辅助工具第一次登录时主站就连不上（夜里国际线路断）：用这个中转地址登录和下载，只认这张根证书。\n"
+            "    // 只在登录的服务器是 Server 时用；没配中转就是空串。\n"
+            "    static class BuiltinMirror\n    {\n"
+            "        public const string Server = \"%s\";\n        public const string Url = \"%s\";\n        public const string Ca = \"%s\";\n"
+            "    }\n}\n" % (items, server, url, ca))
+
+
+def builtin_mirror(config):
+    """辅助工具内置的备用入口：主站地址、国内中转地址（大陆板子的 APP_RELAY_URL）、中转私有根证书（base64 DER）。
+    都不是密钥（根证书是公开的那一半）；缺任何一样就全给空串，辅助工具就只走主站。"""
+    host = (config.get("api") or {}).get("host") or ""
+    url = (((config.get("boards") or {}).get("china") or {}).get("lua") or {}).get("APP_RELAY_URL") or ""
+    ca_file = ROOT / "air" / "8000-china" / "relay_ca.lua"
+    blocks = re.findall(r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----",
+                        ca_file.read_text(encoding="utf-8") if ca_file.exists() else "", re.S)
+    ca = "".join(blocks[0].split()) if blocks else ""
+    if not (re.fullmatch(r"[A-Za-z0-9.-]{1,253}", host) and re.fullmatch(r"https://[0-9.]{7,15}:[0-9]{2,5}", url)
+            and re.fullmatch(r"[A-Za-z0-9+/=]{100,}", ca)):
+        return "", "", ""
+    return "https://" + host, url, ca
 
 
 def main():
