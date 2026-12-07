@@ -247,6 +247,26 @@ class DeviceTests(unittest.TestCase):
         poll({"relay_default": 1})
         self.assertEqual(relay(), 0)                       # 用户关掉的不再勾回
 
+    def test_relay_default_failure_retries_later(self):
+        """自动勾的中转 3 分钟没注册上：退回「没设置过」、不推提醒；一小时内不再自动勾，过了再试。"""
+        relay_ip = "203.0.113.50"
+        db = sqlite3.connect(self.path)
+        db.execute("UPDATE device SET sip_endpoint='1101' WHERE id=1")
+        db.commit(); db.close()
+        self.assertEqual(self.relay_map(relay_ip, self.app_token)[0], 200)
+        db = sqlite3.connect(self.path); db.row_factory = sqlite3.Row
+        self.assertTrue(server.apply_relay_default(db, 1, {"relay_default": 1}, now=1000))
+        db.execute("UPDATE device SET sip_up=0,sip_host=? WHERE id=1", (relay_ip,))
+        self.assertIsNone(server.check_route_switch(db, 1, now=1000))
+        self.assertIsNone(server.check_route_switch(db, 1, now=1000 + server.ROUTE_SWITCH_TIMEOUT + 1))   # 不推提醒
+        row = db.execute("SELECT voice_relay,route_failed,route_failed_at FROM device WHERE id=1").fetchone()
+        self.assertEqual((row["voice_relay"], row["route_failed"]), (None, "中转"))
+        failed_at = row["route_failed_at"]
+        self.assertFalse(server.apply_relay_default(db, 1, {"relay_default": 1}, now=failed_at + 60))
+        self.assertTrue(server.apply_relay_default(db, 1, {"relay_default": 1}, now=failed_at + server.RELAY_DEFAULT_RETRY + 1))
+        self.assertEqual(db.execute("SELECT voice_relay FROM device WHERE id=1").fetchone()[0], 1)
+        db.close()
+
     def test_first_version_cn_route_migrates(self):
         """老配置：site_config 写死的中转机迁成管理员的中转机；第一版的 cn 线路（sip_server=中转 IP）改成「香港 + 勾中转」。"""
         from unittest import mock
@@ -1016,14 +1036,20 @@ class DeviceTests(unittest.TestCase):
             old = before["sip_password"]
             self.assertTrue(before["sip_endpoint"])
             db.execute("UPDATE device SET quiet_state='{}', quiet_fly=1, ota_state='installing', "
-                       "update_requested_at=1, reboot_requested_at=1, net_cmd='{}' WHERE id=1")
+                       "update_requested_at=1, reboot_requested_at=1, net_cmd='{}', "
+                       "device_key_hash='old', voice_relay=1 WHERE id=1")
             db.commit()
         self.assertEqual(self.call("devices/1/remove", {"mode": "unbind"})[0], 200)
         with server.connect(self.path) as db:
             row = db.execute("SELECT claimed,owner_id,sip_password,quiet_state,quiet_fly,ota_state,"
-                             "update_requested_at,reboot_requested_at,net_cmd FROM device WHERE id=1").fetchone()
+                             "update_requested_at,reboot_requested_at,net_cmd,device_key_hash,voice_relay "
+                             "FROM device WHERE id=1").fetchone()
         self.assertEqual(row["claimed"], 0)
         self.assertIsNone(row["owner_id"])
+        # 重烧清过 KV 的板子换了新 key：移除后必须能重新绑上，否则永远 403、加不回来。
+        self.assertIsNone(row["device_key_hash"])
+        # 中转开关回到「没设置过」，新机主认领时按固件的 relay_default 重新决定。
+        self.assertIsNone(row["voice_relay"])
         # 移除时不轮换（否则板子拿旧密码注册会被 fail2ban 封）；等下一次认领时再轮换。
         self.assertEqual(row["sip_password"], old)
         self.assertIsNone(row["quiet_state"])

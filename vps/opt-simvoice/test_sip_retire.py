@@ -232,3 +232,38 @@ class StaticRetireTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LegacyGatewayRenderTest(StaticRetireTest):
+    """2026-12-07：1101~1107 由服务端渲染。移除设备轮换的网关密码必须进 simvoice-gateways.conf，
+    否则板子拿到新密码而 Asterisk 还认旧的（9002/1102 真机复现）；pjsip.conf 里的静态 1001 不轮换。"""
+
+    def gateways(self):
+        return (self.out / "simvoice-gateways.conf").read_text()
+
+    def test_legacy_slot_password_filled_rendered_and_rotated(self):
+        self.secrets.write_text(secrets_text() + "SIP1102=old-1102\n")
+        with server.connect(self.path) as db:
+            db.execute("INSERT INTO device(id,sip_endpoint,claimed,seen) VALUES(9002,'1102',1,0)")
+            db.commit()
+        server.init(self.path)   # 启动迁移：库里没密码的老槽位从 secrets 补上
+        with server.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT sip_password FROM device WHERE id=9002").fetchone()[0], "old-1102")
+        self.write()
+        self.assertIn("[auth-1102]\ntype=auth\nauth_type=userpass\nusername=1102\npassword=old-1102", self.gateways())
+        with server.connect(self.path) as db:
+            self.assertEqual(server.rotate_gateway_secret(db, 9002), "1102")
+            new = db.execute("SELECT sip_password FROM device WHERE id=9002").fetchone()[0]
+            db.commit()
+        self.write()
+        self.assertNotEqual(new, "old-1102")
+        self.assertIn("password=%s\n" % new, self.gateways())
+        self.assertNotIn("old-1102", self.gateways())
+
+    def test_static_1001_not_rotated(self):
+        with server.connect(self.path) as db:
+            db.execute("UPDATE device SET sip_endpoint='1001' WHERE id=1")
+            self.assertIsNone(server.rotate_gateway_secret(db, 1))
+            self.assertIsNone(db.execute("SELECT sip_password FROM device WHERE id=1").fetchone()[0])
+        self.write()
+        self.assertNotIn("[1001]", self.gateways())

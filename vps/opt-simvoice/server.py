@@ -71,7 +71,11 @@ STATIC_APP_ENDPOINTS = {ADMIN_SIP_ENDPOINT} | {str(n) for n in range(1201, 1221)
 # 2001~2999 是老 App 的 UDP 分机池；5 位起的号码和所有 4 位号段都不撞。
 def web_endpoint_for(user_id):
     return str(int(user_id) * 10000 + 1)
-STATIC_GATEWAY_ENDPOINTS = {"1001", "1002"} | set(LEGACY_GATEWAY_PREFIX)
+# 写死在安装时 pjsip.conf 里的端点：1001（设备 1）和 1002（iPhone 客户端）。服务端不渲染、也改不了它们的密码。
+# 1101~1107 自 2026-12-07 起和新端点一样按 device.sip_password 渲染进 simvoice-gateways.conf：
+# 原来它们也写死在 pjsip.conf 里，移除设备时轮换的新密码只进了库、进不了 Asterisk，
+# 板子拿到新密码后再也注册不上（9002/1102 真机复现）；快速安装的 pjsip.conf 本来就没有这几段。
+STATIC_GATEWAY_ENDPOINTS = {"1001", "1002"}
 
 # 每个账号最多 100 台 SIM 设备（新建与认领都校验）。
 MAX_DEVICES_PER_ACCOUNT = 100
@@ -600,16 +604,20 @@ def check_route_switch(db, device, now=None):
     failed = voice_route_of(row["sip_server"])
     if voice_route_of(row["route_prev"]) == failed and bool(row["relay_prev"]) != bool(row["voice_relay"]):
         failed = "中转"   # 只是开关中转没连上
+    # relay_prev 为 NULL = 这次是家用包自动勾的中转（用户没碰过开关）：退回「没设置过」，
+    # 过 RELAY_DEFAULT_RETRY 再自动试；不推提醒（不是用户的操作）。记成 0 会让它永远不再自动勾。
+    automatic = row["relay_prev"] is None
     db.execute("UPDATE device SET sip_server=?,voice_relay=?,route_prev=NULL,relay_prev=NULL,route_wait_since=NULL,"
                "route_failed=?,route_failed_at=? WHERE id=?",
-               (row["route_prev"], int(bool(row["relay_prev"])), failed, now, device))
-    return failed
+               (row["route_prev"], None if automatic else int(bool(row["relay_prev"])), failed, now, device))
+    return None if automatic else failed
 
 
-def select_voice_route(db, device, route, relay=None):
+def select_voice_route(db, device, route, relay=None, automatic=False):
     """用户选节点 / 开关「经阿里云中转」（relay=None 表示不改）。返回中转开关有没有变。
 
-    切回还在等待结果时的原设置，等于取消判定，不再反过来切。"""
+    切回还在等待结果时的原设置，等于取消判定，不再反过来切。
+    automatic=True（家用包自动勾中转）：relay_prev 记 NULL，失败时退回「没设置过」而不是「关」。"""
     row = db.execute("SELECT sip_server,voice_relay,owner_id,route_prev,relay_prev FROM device WHERE id=?", (device,)).fetchone()
     current, current_relay = voice_route_of(row["sip_server"]), relay_wanted(row)
     relay = current_relay if relay is None else bool(relay and relay_of(row["owner_id"]))
@@ -619,24 +627,32 @@ def select_voice_route(db, device, route, relay=None):
     elif row["route_prev"] and voice_route_of(row["route_prev"]) == route and bool(row["relay_prev"]) == relay:
         previous, previous_relay = None, None
     else:
-        previous, previous_relay = VOICE_ROUTES[current], int(current_relay)
+        previous, previous_relay = VOICE_ROUTES[current], None if automatic else int(current_relay)
     db.execute("UPDATE device SET sip_server=?,voice_relay=?,route_prev=?,relay_prev=?,route_wait_since=NULL,"
                "route_failed=NULL,route_failed_at=NULL WHERE id=?",
                (VOICE_ROUTES[route], int(relay), previous, previous_relay, device))
     return relay != current_relay
 
 
-def apply_relay_default(db, device, data):
+RELAY_DEFAULT_RETRY = 3600   # 自动勾中转没连上，退回直连后隔多久再自动试
+
+
+def apply_relay_default(db, device, data, now=None):
     """家用烧录包（预置了家里 Wi‑Fi，人在国内）的板子心跳带 relay_default=1：
     「经中转」开关从没设过（NULL）、已认领、机主有中转机时，自动勾上，节点不变。
     用户之后在 App 里关掉就存成 0，不会再被勾回来；机主还没有中转机时先不动，等有了再勾。
+    自动勾上后 3 分钟没注册上会退回「没设置过」（check_route_switch），隔 RELAY_DEFAULT_RETRY 再试。
     返回 True = 这次勾上了（调用方要马上同步节点策略）。"""
     if data.get("relay_default") != 1:
         return False
-    row = db.execute("SELECT sip_server,voice_relay,owner_id,claimed FROM device WHERE id=?", (device,)).fetchone()
+    now = time.time() if now is None else now
+    row = db.execute("SELECT sip_server,voice_relay,owner_id,claimed,route_failed,route_failed_at "
+                     "FROM device WHERE id=?", (device,)).fetchone()
     if not row or row["voice_relay"] is not None or not row["claimed"] or relay_of(row["owner_id"]) is None:
         return False
-    return select_voice_route(db, device, voice_route_of(row["sip_server"]), True)
+    if row["route_failed"] == "中转" and row["route_failed_at"] and now - row["route_failed_at"] < RELAY_DEFAULT_RETRY:
+        return False
+    return select_voice_route(db, device, voice_route_of(row["sip_server"]), True, automatic=True)
 
 
 def report_route_failure(db, path, device, failed):
@@ -1035,6 +1051,10 @@ def rotate_gateway_secret(db, device_id):
     if not row or not row["sip_endpoint"]:
         return None
     endpoint = row["sip_endpoint"]
+    if endpoint in STATIC_GATEWAY_ENDPOINTS:
+        # 密码写死在 pjsip.conf 里：只改库会让板子拿到 Asterisk 不认的密码，宁可不轮换。
+        print("rotate_gateway_secret: %s 是 pjsip.conf 里的静态端点，不轮换" % endpoint)
+        return None
     password = uuid.uuid4().hex
     db.execute("UPDATE device SET sip_password=? WHERE id=?", (password, int(device_id)))
     if sip_password(endpoint):
@@ -1504,7 +1524,7 @@ ASTERISK_RENDER_LOCK = threading.Lock()
 def write_asterisk(path):
     """按数据库现状渲染 SIP 端点（simvoice-gateways.conf / simvoice-apps.conf / simvoice-app.conf）。
 
-    静态网关段（1001/1002/1101~1107）仍由安装时的 pjsip.conf 负责，这里**不重复生成**；
+    静态网关段（1001/1002）仍由安装时的 pjsip.conf 负责，这里**不重复生成**；1101~1107 和新端点一样在这里渲染；
     静态 App 段（simvoice-app.conf：1003 + 1201~1220）自【安全 2026-11-02 E3】起由服务端接管渲染
     —— 在用端点保留现密码，空闲端点一次性轮换退役（见 static_app_conf）。
     失败不抛、打印一行日志：渲染不上时老端点照常工作，新端点等下一次触发渲染。
@@ -2271,10 +2291,15 @@ def init(path, owner_email=None):
                 db.execute("ALTER TABLE device ADD COLUMN %s %s" % (column, ddl))
         if "device_key_hash" not in {row[1] for row in db.execute("PRAGMA table_info(device)")}:
             db.execute("ALTER TABLE device ADD COLUMN device_key_hash TEXT")
-        # 每台蜂窝网关的 SIP 密码：新端点（1108+）由服务端生成；
-        # 老槽位 1101~1107 的密码仍在安装时的 secrets 里，老行这列保持 NULL（渲染时跳过）。
+        # 每台蜂窝网关的 SIP 密码：新端点由服务端生成；老槽位 1101~1107 的初始密码在安装时的 secrets 里。
         if "sip_password" not in {row[1] for row in db.execute("PRAGMA table_info(device)")}:
             db.execute("ALTER TABLE device ADD COLUMN sip_password TEXT")
+        # 1101~1107 改由服务端渲染：库里还没密码的老行从 secrets 补上（和 pjsip.conf 里原来的一致），
+        # 否则渲染时被跳过，板子注册不上。
+        for row in db.execute("SELECT id, sip_endpoint FROM device WHERE sip_endpoint IS NOT NULL "
+                              "AND (sip_password IS NULL OR sip_password='')").fetchall():
+            if row[1] not in STATIC_GATEWAY_ENDPOINTS and sip_password(row[1]):
+                db.execute("UPDATE device SET sip_password=? WHERE id=?", (sip_password(row[1]), row[0]))
         # 服务器指定网关连哪个 SIP 地址（如香港中继）：NULL=不干预，网关沿用自己 fskv 里的地址。
         if "sip_server" not in {row[1] for row in db.execute("PRAGMA table_info(device)")}:
             db.execute("ALTER TABLE device ADD COLUMN sip_server TEXT")

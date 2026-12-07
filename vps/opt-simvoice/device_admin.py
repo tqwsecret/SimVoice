@@ -163,8 +163,11 @@ def release_device(db, device_id, actor_id, mode, by_admin=False, now=None):
                     len(message_ids), len(call_ids)))
         db.execute("INSERT INTO deletions(owner_id,kind,ref,at) VALUES(?,?,?,?)",
                    (int(owner), "device_data", str(int(device_id)), now))
-    db.execute("UPDATE device SET claimed=0, owner_id=NULL, claim_code=NULL, claim_code_at=NULL WHERE id=?",
-               (int(device_id),))
+    # device_key_hash 清掉：板子还在跑时下一次心跳原样再绑上；重烧（清 KV、换了新 key）的板子也能绑上，
+    # 否则它永远 403、不更新在线时间，新机主认领时只会看到「超过 30 分钟没上报」（2026-12-07 真板踩到）。
+    # voice_relay 清回「没设置过」：中转是上一任机主的选择，新机主认领时按固件的 relay_default 重新决定。
+    db.execute("UPDATE device SET claimed=0, owner_id=NULL, claim_code=NULL, claim_code_at=NULL, "
+               "device_key_hash=NULL, voice_relay=NULL WHERE id=?", (int(device_id),))
     device_log.reset_owner(db, int(device_id), now)
     log_owner(db, device_id, owner, None, now)
     if row["imei"]:
