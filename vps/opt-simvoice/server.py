@@ -31,7 +31,7 @@ import subprocess
 import threading
 import uuid
 import time
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import urlsplit, parse_qs, unquote
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -252,6 +252,78 @@ def relay_remove(db, owner):
     with RELAY_LOCK:
         RELAY_ALIVE.pop(int(owner), None)
         return RELAYS.pop(int(owner), None) is not None
+
+
+# ---------------------------------------------------------------- 下载（辅助工具拉板子脚本和烧录包）
+# 目录：SIMVOICE_DOWNLOADS（默认 /var/lib/simvoice/downloads）
+#   all/…        这台主控上所有账号都能下载（通用烧录包、脚本）
+#   user-<id>/…  只给这个账号（带个人 Wi‑Fi 等的私有包）；和 all/ 同名时用自己的
+# 辅助工具用账号登录后拿清单（sha256 + 相对路径），只下变了的文件，支持断点续传（Range）。
+# 主控配了 SIMVOICE_RELAY_HTTPS_PORT 时，清单里附上这个账号中转机的备用地址和它的证书，主站连不上时走中转。
+
+DOWNLOADS = os.environ.get("SIMVOICE_DOWNLOADS", "/var/lib/simvoice/downloads")
+_SHA_CACHE = {}
+
+
+def download_files(owner):
+    """这个账号能下载的文件：{相对路径: 绝对路径}。跳过隐藏文件、未传完的 .part/.tmp 和符号链接。"""
+    found = {}
+    for sub in ("all", "user-%d" % int(owner)):
+        base = os.path.join(DOWNLOADS, sub)
+        for root, dirs, files in os.walk(base):
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not os.path.islink(os.path.join(root, d)))
+            for name in files:
+                full = os.path.join(root, name)
+                if name.startswith(".") or name.endswith((".part", ".tmp")) or os.path.islink(full):
+                    continue
+                found[os.path.relpath(full, base).replace(os.sep, "/")] = full
+    return found
+
+
+def file_sha(full):
+    info = os.stat(full)
+    key = (info.st_size, info.st_mtime_ns)
+    hit = _SHA_CACHE.get(full)
+    if hit and hit[0] == key:
+        return hit[1]
+    digest = hashlib.sha256()
+    with open(full, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    _SHA_CACHE[full] = (key, digest.hexdigest())
+    return digest.hexdigest()
+
+
+def relay_ca_base64():
+    """中转入口证书的根（PEM 文件里最后一张），给辅助工具校验备用地址用；没配就返回空。只读公开证书。"""
+    path_ = os.environ.get("SIMVOICE_RELAY_CA_CERT", "").strip()
+    if not path_:
+        return ""
+    try:
+        with open(path_, encoding="ascii") as handle:
+            blocks = re.findall(r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", handle.read(), re.S)
+    except OSError:
+        return ""
+    return "".join(blocks[-1].split()) if blocks else ""
+
+
+def download_manifest(owner):
+    files = download_files(owner)
+    lines, newest = [], 0
+    for rel in sorted(files):
+        try:
+            newest = max(newest, os.stat(files[rel]).st_mtime)
+            lines.append("%s  %s" % (file_sha(files[rel]), rel))
+        except OSError:
+            continue
+    head = ["# v " + (time.strftime("%Y%m%d-%H%M%S", time.localtime(newest)) if newest else "empty")]
+    port = os.environ.get("SIMVOICE_RELAY_HTTPS_PORT", "").strip()
+    relay = relay_of(owner)
+    ca = relay_ca_base64()
+    if relay and port.isdigit() and ca:
+        head.append("# mirror https://%s:%s" % (relay["host"], port))
+        head.append("# mirror-ca " + ca)
+    return "\n".join(head + lines) + "\n"
 
 
 def relay_check_down(now=None):
@@ -3369,6 +3441,72 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
             self.end_headers()
             self.wfile.write(raw)
 
+        def download_owner(self):
+            """下载只给账号登录（或旧 App 密钥）用，设备 token 不行。"""
+            if self.user_id is None or self.auth_kind not in ("session", "legacy"):
+                self.reply(403, {"error": "请用账号的邮箱和密码登录"})
+                return None
+            return int(self.user_id)
+
+        def downloads_manifest(self):
+            owner = self.download_owner()
+            if owner is None:
+                return
+            raw = download_manifest(owner).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def downloads_file(self):
+            """发一个文件，支持 Range（断点续传）。路径必须正好是清单里的一项，防止越权读别的文件。"""
+            owner = self.download_owner()
+            if owner is None:
+                return
+            rel = unquote(urlsplit(self.path).path[len("/v1/downloads/files/"):])
+            full = download_files(owner).get(rel)
+            if not full:
+                self.reply(404, {"error": "没有这个文件"}); return
+            try:
+                size = os.path.getsize(full)
+                handle = open(full, "rb")
+            except OSError:
+                self.reply(404, {"error": "没有这个文件"}); return
+            with handle:
+                start, end, code = 0, size - 1, 200
+                match = re.match(r"bytes=(\d+)-(\d*)$", (self.headers.get("Range") or "").strip())
+                if match:
+                    start = int(match.group(1))
+                    end = min(int(match.group(2)), size - 1) if match.group(2) else size - 1
+                    if start >= size or end < start:
+                        self.send_response(416)
+                        self.send_header("Content-Range", "bytes */%d" % size)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    code = 206
+                self.send_response(code)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(end - start + 1))
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Cache-Control", "no-store")
+                if code == 206:
+                    self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+                self.end_headers()
+                handle.seek(start)
+                left = end - start + 1
+                try:
+                    while left > 0:
+                        chunk = handle.read(min(left, 1 << 16))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        left -= len(chunk)
+                except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                    pass
+
         def relay_map_request(self):
             """中转程序每 20 秒来拿对照表，同时登记自己（账号登录，和 App 一样）。
 
@@ -3414,6 +3552,12 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                 self.relay_map_request()
                 return
             if not self.authorized():
+                return
+            if urlsplit(self.path).path == "/v1/downloads/manifest":
+                self.downloads_manifest()
+                return
+            if urlsplit(self.path).path.startswith("/v1/downloads/files/"):
+                self.downloads_file()
                 return
             if urlsplit(self.path).path == "/v1/fota/check":
                 self.fota_check()

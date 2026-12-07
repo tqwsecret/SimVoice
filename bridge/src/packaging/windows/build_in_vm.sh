@@ -56,7 +56,7 @@ set B=C:\simvoice-build
 if not exist %B% mkdir %B%
 copy /Y \\Mac\Home\Downloads\simvoice-win-build\* %B%\ >nul
 cd /d %B%
-%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 /out:SimVoiceBridge-Windows.exe /win32icon:app.ico /win32manifest:app.manifest /r:System.dll,System.Core.dll,System.Drawing.dll,System.Windows.Forms.dll,System.Management.dll,System.Web.Extensions.dll SimVoiceBridge.cs Servers.generated.cs
+%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 /out:SimVoiceBridge-Windows.exe /win32icon:app.ico /win32manifest:app.manifest /r:System.dll,System.Core.dll,System.Drawing.dll,System.Windows.Forms.dll,System.Management.dll,System.Web.Extensions.dll,System.Security.dll SimVoiceBridge.cs Servers.generated.cs
 if errorlevel 1 (echo COMPILE_FAILED & exit /b 1)
 copy /Y SimVoiceBridge-Windows.exe \\Mac\Home\Downloads\simvoice-win-build\ >nul
 echo BUILT

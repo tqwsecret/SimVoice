@@ -28,8 +28,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("SimVoice 辅助工具")]
 [assembly: AssemblyProduct("SimVoice 辅助工具")]
 [assembly: AssemblyCompany("SimVoice")]
-[assembly: AssemblyVersion("1.6.1.0")]
-[assembly: AssemblyFileVersion("1.6.1.0")]
+[assembly: AssemblyVersion("1.7.0.0")]
+[assembly: AssemblyFileVersion("1.7.0.0")]
 
 namespace SimVoiceBridge
 {
@@ -584,7 +584,7 @@ namespace SimVoiceBridge
         {
             get
             {
-                return Encoding.ASCII.GetBytes("{\"t\":\"hello\",\"os\":\"windows\",\"v\":\"1.6.1\",\"dbg\":1"
+                return Encoding.ASCII.GetBytes("{\"t\":\"hello\",\"os\":\"windows\",\"v\":\"1.7.0\",\"dbg\":1"
                     + (RecordEnabled ? ",\"log\":1" : "") + (BridgeEnabled ? "" : ",\"bridge\":0") + "}");
             }
         }
@@ -1003,7 +1003,7 @@ namespace SimVoiceBridge
     static class BoardProbe
     {
         // bridge=0：只握手读型号/版本/线路，不把这台电脑当成板子的上网线路，避免探测影响板子选路。
-        static readonly byte[] Hello = Encoding.ASCII.GetBytes("{\"t\":\"hello\",\"os\":\"windows\",\"v\":\"1.6.1\",\"dbg\":1,\"bridge\":0}");
+        static readonly byte[] Hello = Encoding.ASCII.GetBytes("{\"t\":\"hello\",\"os\":\"windows\",\"v\":\"1.7.0\",\"dbg\":1,\"bridge\":0}");
 
         static byte[] Frame(byte kind, byte[] payload)
         {
@@ -1326,7 +1326,13 @@ namespace SimVoiceBridge
         readonly CheckBox bridgeBox = new CheckBox { AutoSize = true };
         readonly Label bridgeHint = new Label { AutoSize = true, ForeColor = Color.SteelBlue, Visible = false };
         // 脚本同步页
-        readonly TextBox syncKey = new TextBox { UseSystemPasswordChar = true };
+        readonly TextBox syncServer = new TextBox();
+        readonly TextBox syncEmail = new TextBox();
+        readonly TextBox syncPassword = new TextBox { UseSystemPasswordChar = true };
+        readonly Button syncLogin = new Button { AutoSize = true };
+        readonly Button syncLogout = new Button { AutoSize = true };
+        readonly Label syncAccount = new Label { AutoSize = true };
+        bool syncLoggingIn;
         readonly TextBox syncFolder = new TextBox { ReadOnly = true };
         readonly CheckBox syncAuto = new CheckBox { AutoSize = true };
         readonly TextBox syncLog = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BackColor = SystemColors.Window };
@@ -1517,12 +1523,56 @@ namespace SimVoiceBridge
             wifiList.BringToFront();
             wifiPage.Controls.Add(wifiPanel);
             var syncPage = new TabPage(t("脚本同步", "Script Sync"));
-            syncKey.Width = ports.Width;
+            syncServer.Width = ports.Width;
+            syncEmail.Width = ports.Width;
+            syncPassword.Width = ports.Width;
             syncFolder.Width = ports.Width;
+            syncLogin.Text = t("登录", "Sign in");
+            syncLogout.Text = t("退出登录", "Sign out");
             syncAuto.Text = t("自动同步（每 15 秒检查一次）", "Sync automatically (every 15 s)");
-            var keyRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-            keyRow.Controls.Add(new Label { AutoSize = true, Text = t("同步码", "Sync code"), Margin = new Padding(3, 7, 8, 0), Width = 60 });
-            keyRow.Controls.Add(syncKey);
+            Func<string, Control, FlowLayoutPanel> row = (title, box) =>
+            {
+                var panel = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+                panel.Controls.Add(new Label { AutoSize = true, Text = title, Margin = new Padding(3, 7, 8, 0), Width = 60 });
+                panel.Controls.Add(box);
+                return panel;
+            };
+            var serverRow = row(t("服务器", "Server"), syncServer);
+            var emailRow = row(t("邮箱", "Email"), syncEmail);
+            var passwordRow2 = row(t("密码", "Password"), syncPassword);
+            passwordRow2.Controls.Add(syncLogin);
+            passwordRow2.Controls.Add(syncLogout);
+            syncAccount.Margin = new Padding(3, 2, 3, 6);
+            syncLogin.Click += delegate
+            {
+                string server = syncServer.Text, email = syncEmail.Text, password = syncPassword.Text;
+                syncLoggingIn = true;
+                syncAccount.Text = t("正在登录…", "Signing in…");
+                UpdateAccount();
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    string error = ScriptSync.Login(server, email, password);
+                    try
+                    {
+                        BeginInvoke(new Action(() =>
+                        {
+                            syncLoggingIn = false;
+                            syncPassword.Text = "";
+                            AppendSyncLog(DateTime.Now.ToString("HH:mm:ss") + "  " + (error == null ? t("登录成功，开始同步", "Signed in; syncing") : t("登录失败：", "Sign-in failed: ") + error));
+                            UpdateAccount();
+                            if (error == null) { var handler = SyncNowRequested; if (handler != null) handler(); }
+                        }));
+                    }
+                    catch (InvalidOperationException) { }
+                });
+            };
+            syncPassword.KeyDown += (sender, e) => { if (e.KeyCode == Keys.Enter && syncLogin.Enabled) { e.SuppressKeyPress = true; syncLogin.PerformClick(); } };
+            syncLogout.Click += delegate
+            {
+                ScriptSync.Logout();
+                AppendSyncLog(DateTime.Now.ToString("HH:mm:ss") + "  " + t("已退出登录（已下载的文件保留）", "Signed out (downloaded files kept)"));
+                UpdateAccount();
+            };
             var folderRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
             folderRow.Controls.Add(new Label { AutoSize = true, Text = t("目录", "Folder"), Margin = new Padding(3, 7, 8, 0), Width = 60 });
             folderRow.Controls.Add(syncFolder);
@@ -1535,7 +1585,6 @@ namespace SimVoiceBridge
             syncAuto.Margin = new Padding(3, 7, 16, 0);
             syncActions.Controls.Add(syncAuto);
             syncActions.Controls.Add(syncNow);
-            syncKey.Leave += delegate { SaveSyncKey(); };
             syncAuto.CheckedChanged += delegate { if (!refreshing) Settings.SyncAuto = syncAuto.Checked; };
             changeFolder.Click += delegate
             {
@@ -1553,16 +1602,15 @@ namespace SimVoiceBridge
             };
             syncNow.Click += delegate
             {
-                SaveSyncKey();
                 var handler = SyncNowRequested;
                 if (handler != null) handler();
             };
             var syncTop = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(4) };
             syncTop.Controls.AddRange(new Control[] {
                 new Label { AutoSize = true, ForeColor = SystemColors.GrayText, MaximumSize = new Size((int)(660 * scale), 0),
-                    Text = t("从服务器拉最新的板子脚本（每块板一个文件夹）和烧录包（.soc），放到下面的目录，拿来用 Luatools 烧录。文件没变不会重下。",
-                             "Pulls the latest board scripts (one folder per board) and firmware (.soc) from the server into the folder below, ready for Luatools. Unchanged files are skipped.") },
-                keyRow, folderRow, syncActions });
+                    Text = t("用和手机 App 一样的服务器地址、邮箱和密码登录后，自动从服务器下载最新的板子脚本和烧录包（.soc）到下面的目录，拿来用 Luatools 烧录。文件没变不会重下；断了会接着下。",
+                             "Sign in with the same server, email and password as the phone app. The latest board scripts and firmware (.soc) are downloaded into the folder below, ready for Luatools. Unchanged files are skipped; interrupted downloads resume.") },
+                serverRow, emailRow, passwordRow2, syncAccount, folderRow, syncActions });
             var syncPanel = new Panel { Dock = DockStyle.Fill };
             syncPanel.Controls.Add(syncLog);
             syncPanel.Controls.Add(syncTop);
@@ -1664,16 +1712,25 @@ namespace SimVoiceBridge
             bridgeBox.Checked = Settings.BridgeEnabled;
             syncAuto.Checked = Settings.SyncAuto;
             syncFolder.Text = Settings.SyncFolder;
-            if (!syncKey.Focused) syncKey.Text = Settings.SyncKey ?? "";
+            if (!syncServer.Focused && syncServer.Text == "") syncServer.Text = Settings.Server ?? ScriptSync.DefaultServer;
+            if (!syncEmail.Focused && syncEmail.Text == "") syncEmail.Text = Settings.Email ?? "";
+            UpdateAccount();
             refreshing = false;
         }
 
-        void SaveSyncKey()
+        /// 账号区：登录了就显示账号、锁住输入框；没登录可以填（还在用老同步码的会提示）。
+        void UpdateAccount()
         {
-            string key = syncKey.Text.Trim().ToLowerInvariant();
-            if (key == (Settings.SyncKey ?? "")) return;
-            if (key != "" && !ScriptSync.ValidKey(key)) { AppendSyncLog(DateTime.Now.ToString("HH:mm:ss") + "  " + t("同步码不对：要 32 位（0-9、a-f）", "Invalid sync code")); return; }
-            Settings.SyncKey = key;
+            bool logged = Settings.Token != null;
+            if (!syncLoggingIn)
+            {
+                if (logged) { syncAccount.Text = t("● 已登录：", "● Signed in: ") + Settings.Email + "（" + Settings.Server + "）"; syncAccount.ForeColor = Color.SeaGreen; }
+                else if (ScriptSync.ValidKey(Settings.SyncKey)) { syncAccount.Text = t("○ 还没登录：现在用旧的同步码下载；登录后改用账号", "○ Not signed in: using the old sync code for now"); syncAccount.ForeColor = Color.DarkOrange; }
+                else { syncAccount.Text = t("○ 还没登录", "○ Not signed in"); syncAccount.ForeColor = Color.DarkOrange; }
+            }
+            syncServer.Enabled = syncEmail.Enabled = syncPassword.Enabled = !logged && !syncLoggingIn;
+            syncLogin.Enabled = !logged && !syncLoggingIn;
+            syncLogout.Enabled = logged && !syncLoggingIn;
         }
 
         public void AppendSyncLog(string line)
@@ -1874,8 +1931,8 @@ namespace SimVoiceBridge
     /// 只写存放目录里清单列出的文件，不上传任何东西；同步完发一次心跳（主控 nginx 日志里能看到这台电脑在线）。
     class ScriptSync
     {
-        // 主控地址：优先读环境变量 SIMVOICE_SITE 或 exe 同目录的 site.txt，便于自建部署；默认示例域名。
-        static string Site
+        // 主控地址：登录时填的服务器地址；没登录（老的同步码方式）时读环境变量 SIMVOICE_SITE 或 exe 同目录的 site.txt。
+        static string LegacySite
         {
             get
             {
@@ -1897,10 +1954,12 @@ namespace SimVoiceBridge
             }
         }
         static string site;
+        public const string DefaultServer = "https://user.simvoice.top";
         static readonly System.Text.RegularExpressions.Regex KeyPattern = new System.Text.RegularExpressions.Regex("^[0-9a-f]{32}$");
         public event Action<string> Line;
         int running;
         string lastVersion = "";
+        bool lastViaMirror;
 
         public static bool ValidKey(string key) { return key != null && KeyPattern.IsMatch(key); }
 
@@ -1931,18 +1990,136 @@ namespace SimVoiceBridge
             if (handler != null) handler(DateTime.Now.ToString("HH:mm:ss") + "  " + text);
         }
 
-        static byte[] Fetch(string url, int attempts)
+        // ------------------------------------------------------------ 账号（和手机 App 一样：服务器地址 + 邮箱 + 密码）
+
+        /// 规范服务器地址：补 https://、去掉结尾 /；只收 https（登录 token 不能明文传）。出错返回 null。
+        public static string NormalizeServer(string text)
+        {
+            text = (text ?? "").Trim();
+            if (text == "") text = DefaultServer;
+            if (!text.Contains("://")) text = "https://" + text;
+            Uri uri;
+            if (!Uri.TryCreate(text, UriKind.Absolute, out uri) || uri.Scheme != "https" || uri.Host == "") return null;
+            return ("https://" + uri.Authority + uri.AbsolutePath).TrimEnd('/');
+        }
+
+        static string ReadError(WebException error)
+        {
+            try
+            {
+                var response = error.Response as HttpWebResponse;
+                if (response == null) return "连不上服务器（" + error.Status + "）";
+                using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
+                {
+                    var data = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
+                    object message;
+                    if (data != null && data.TryGetValue("error", out message) && message is string) return (string)message;
+                }
+                return "服务器返回 HTTP " + (int)response.StatusCode;
+            }
+            catch (Exception) { return "连不上服务器"; }
+        }
+
+        static string PostJson(string url, string token, Dictionary<string, string> body)
+        {
+            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+            var request = (HttpWebRequest)WebRequest.Create(url);
+            request.Method = "POST";
+            request.ContentType = "application/json";
+            request.Timeout = 30000;
+            request.ReadWriteTimeout = 30000;
+            request.UserAgent = "XVoiceHelper/" + AppVersion;
+            if (!string.IsNullOrEmpty(token)) request.Headers["Authorization"] = "Bearer " + token;
+            byte[] raw = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(body));
+            using (var stream = request.GetRequestStream()) stream.Write(raw, 0, raw.Length);
+            using (var response = (HttpWebResponse)request.GetResponse())
+            using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
+                return reader.ReadToEnd();
+        }
+
+        /// 登录：成功返回 null 并保存（token 用 Windows 加密存在注册表，密码不保存）；失败返回提示。
+        public static string Login(string server, string email, string password)
+        {
+            server = NormalizeServer(server);
+            if (server == null) return "服务器地址不对（要 https://）";
+            email = (email ?? "").Trim();
+            if (email == "" || string.IsNullOrEmpty(password)) return "请填写邮箱和密码";
+            try
+            {
+                string text = PostJson(server + "/v1/auth/login", null, new Dictionary<string, string> { { "email", email }, { "password", password } });
+                var data = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(text);
+                object token;
+                if (data == null || !data.TryGetValue("token", out token) || !(token is string) || ((string)token).Length == 0) return "服务器回复看不懂";
+                object shown;
+                Settings.SaveAccount(server, data.TryGetValue("email", out shown) && shown is string ? (string)shown : email, (string)token);
+                return null;
+            }
+            catch (WebException error) { return ReadError(error); }
+            catch (Exception error) { return "登录出错：" + error.GetType().Name; }
+        }
+
+        public static void Logout()
+        {
+            string server = Settings.Server, token = Settings.Token;
+            Settings.ClearAccount();
+            if (server == null || token == null) return;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { PostJson(server + "/v1/auth/logout", token, new Dictionary<string, string>()); } catch (Exception) { }
+            });
+        }
+
+        static string AppVersion { get { return Assembly.GetExecutingAssembly().GetName().Version.ToString(3); } }
+
+        // ------------------------------------------------------------ 下载
+
+        /// 一个下载来源：主站（正规证书）或中转（私有证书，只认主控告诉我们的那张根证书）。
+        class Source
+        {
+            public string Manifest, Files, Token;
+            public byte[] PinnedRoot;   // null = 用系统证书
+            public string Label;
+        }
+
+        static HttpWebRequest Open(Source source, string url)
         {
             ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;   // TLS 1.2（.NET 4 默认不开，服务器只认 1.2+）
+            var request = (HttpWebRequest)WebRequest.Create(url);
+            request.Timeout = 30000;            // 连上并收到响应头
+            request.ReadWriteTimeout = 60000;   // 每次读：60 秒一个字节都没有才算卡死（大文件不限总时长）
+            request.UserAgent = "XVoiceHelper/" + AppVersion;
+            request.AutomaticDecompression = DecompressionMethods.None;
+            if (!string.IsNullOrEmpty(source.Token)) request.Headers["Authorization"] = "Bearer " + source.Token;
+            if (source.PinnedRoot != null)
+            {
+                byte[] pinned = source.PinnedRoot;
+                request.ServerCertificateValidationCallback = (sender, certificate, chain, errors) =>
+                {
+                    if (certificate == null) return false;
+                    try
+                    {
+                        var root = new System.Security.Cryptography.X509Certificates.X509Certificate2(pinned);
+                        var built = new System.Security.Cryptography.X509Certificates.X509Chain();
+                        built.ChainPolicy.RevocationMode = System.Security.Cryptography.X509Certificates.X509RevocationMode.NoCheck;
+                        built.ChainPolicy.VerificationFlags = System.Security.Cryptography.X509Certificates.X509VerificationFlags.AllowUnknownCertificateAuthority;
+                        built.ChainPolicy.ExtraStore.Add(root);
+                        if (!built.Build(new System.Security.Cryptography.X509Certificates.X509Certificate2(certificate))) return false;
+                        var top = built.ChainElements[built.ChainElements.Count - 1].Certificate;
+                        return top.Thumbprint == root.Thumbprint;   // 证书链必须到主控给的那张根证书（不比对名字：证书写的是中转机 IP）
+                    }
+                    catch (Exception) { return false; }
+                };
+            }
+            return request;
+        }
+
+        static byte[] Fetch(Source source, string url, int attempts)
+        {
             for (int attempt = 1; attempt <= attempts; attempt++)
             {
                 try
                 {
-                    var request = (HttpWebRequest)WebRequest.Create(url);
-                    request.Timeout = 60000;
-                    request.ReadWriteTimeout = 60000;
-                    request.UserAgent = "XVoiceHelper/1.6.1";
-                    using (var response = (HttpWebResponse)request.GetResponse())
+                    using (var response = (HttpWebResponse)Open(source, url).GetResponse())
                     using (var stream = response.GetResponseStream())
                     using (var memory = new MemoryStream())
                     {
@@ -1950,15 +2127,73 @@ namespace SimVoiceBridge
                         return memory.ToArray();
                     }
                 }
+                catch (WebException error)
+                {
+                    var response = error.Response as HttpWebResponse;
+                    if (response != null && (response.StatusCode == HttpStatusCode.Unauthorized || response.StatusCode == HttpStatusCode.Forbidden))
+                        throw new UnauthorizedAccessException(ReadError(error));
+                    if (attempt < attempts) Thread.Sleep(2000);
+                }
                 catch (Exception) { if (attempt < attempts) Thread.Sleep(2000); }
             }
             return null;
         }
 
-        static string Sha(byte[] data)
+        /// 下载到 part 文件，断了接着下（Range）；下完核对 sha256。成功返回 true。
+        bool Download(Source source, string url, string part, string hash, string name)
         {
-            using (var sha = System.Security.Cryptography.SHA256.Create())
-                return BitConverter.ToString(sha.ComputeHash(data)).Replace("-", "").ToLowerInvariant();
+            try { if (File.Exists(part) && ShaFile(part) == hash) return true; } catch (Exception) { }
+            long lastReport = 0;
+            for (int attempt = 1; attempt <= 8; attempt++)
+            {
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(part));
+                    long have = File.Exists(part) ? new FileInfo(part).Length : 0;
+                    var request = Open(source, url);
+                    if (have > 0) request.AddRange(have);
+                    HttpWebResponse response;
+                    try { response = (HttpWebResponse)request.GetResponse(); }
+                    catch (WebException error)
+                    {
+                        var failed = error.Response as HttpWebResponse;
+                        if (failed != null && (int)failed.StatusCode == 416) { File.Delete(part); failed.Close(); continue; }   // 服务器上文件变短了：重下
+                        throw;
+                    }
+                    using (response)
+                    {
+                        bool resume = response.StatusCode == HttpStatusCode.PartialContent;
+                        if (have > 0 && resume) Say("接着下 " + name + "（已有 " + (have / 1024) + " KB）");
+                        long total = response.ContentLength >= 0 ? response.ContentLength + (resume ? have : 0) : -1;
+                        using (var input = response.GetResponseStream())
+                        using (var output = new FileStream(part, resume ? FileMode.Append : FileMode.Create, FileAccess.Write))
+                        {
+                            byte[] buffer = new byte[65536];
+                            int read;
+                            while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                            {
+                                output.Write(buffer, 0, read);
+                                long now = output.Length;
+                                if (total > 2 << 20 && now - lastReport >= 2 << 20) { lastReport = now; Say(string.Format("{0}：{1:0.0}/{2:0.0} MB", name, now / 1048576.0, total / 1048576.0)); }
+                            }
+                        }
+                    }
+                    if (ShaFile(part) == hash) return true;
+                    File.Delete(part);   // 内容不对（服务器上换了新版？）：整个重下
+                    Say("校验不对，重下 " + name);
+                }
+                catch (UnauthorizedAccessException) { throw; }
+                catch (WebException error)
+                {
+                    var response = error.Response as HttpWebResponse;
+                    if (response != null && (response.StatusCode == HttpStatusCode.Unauthorized || response.StatusCode == HttpStatusCode.Forbidden))
+                        throw new UnauthorizedAccessException(ReadError(error));
+                }
+                catch (IOException) { }
+                catch (Exception) { }
+                if (attempt < 8) Thread.Sleep(Math.Min(30, 2 * attempt) * 1000);
+            }
+            return false;
         }
 
         static string ShaFile(string path)
@@ -1968,24 +2203,61 @@ namespace SimVoiceBridge
                 return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
         }
 
+        /// 能同步吗：登录了，或者还在用老的同步码。
+        public static bool Ready { get { return Settings.Token != null || ValidKey(Settings.SyncKey); } }
+
         /// 后台同步一次；上一次还没完就跳过。quiet = 自动同步时没变化不写日志。
-        public void Start(string key, string folder, bool quiet)
+        public void Start(string folder, bool quiet)
         {
-            if (!ValidKey(key) || string.IsNullOrEmpty(folder)) { if (!quiet) Say("同步码不对：要 32 位（0-9、a-f）"); return; }
+            if (!Ready || string.IsNullOrEmpty(folder)) { if (!quiet) Say("请先在上面用账号登录"); return; }
             if (Interlocked.CompareExchange(ref running, 1, 0) != 0) return;
             ThreadPool.QueueUserWorkItem(delegate
             {
-                try { Run(key, folder, quiet); }
+                try { Run(folder, quiet); }
+                catch (UnauthorizedAccessException error)
+                {
+                    Say("登录已失效（" + error.Message + "），请重新登录");
+                    if (Settings.Token != null) Settings.ClearAccount();
+                }
                 catch (Exception error) { Say("同步出错：" + error.GetType().Name); }
                 finally { Interlocked.Exchange(ref running, 0); }
             });
         }
 
-        void Run(string key, string folder, bool quiet)
+        void Run(string folder, bool quiet)
         {
-            string root = Site + "/dl/" + key;
+            string token = Settings.Token, key = Settings.SyncKey;
+            var sources = new List<Source>();
+            if (token != null)
+            {
+                string server = Settings.Server;
+                sources.Add(new Source { Manifest = server + "/v1/downloads/manifest", Files = server + "/v1/downloads/files/", Token = token, Label = "主站" });
+                // 主站连不上时（夜里国际线路常断）走这个账号的中转机：地址和根证书是上次从主站清单里拿到的。
+                string mirror = Settings.MirrorUrl, ca = Settings.MirrorCa;
+                if (!string.IsNullOrEmpty(mirror) && !string.IsNullOrEmpty(ca))
+                {
+                    try
+                    {
+                        sources.Add(new Source { Manifest = mirror + "/v1/downloads/manifest", Files = mirror + "/v1/downloads/files/", Token = token,
+                                                 PinnedRoot = Convert.FromBase64String(ca), Label = "中转" });
+                    }
+                    catch (FormatException) { }
+                }
+            }
+            else
+            {
+                string root = LegacySite + "/dl/" + key;
+                sources.Add(new Source { Manifest = root + "/manifest.txt", Files = root + "/files/", Label = "主站" });
+            }
+
+            byte[] manifest = null;
+            Source source = null;
+            foreach (var candidate in sources)
+            {
+                manifest = Fetch(candidate, candidate.Manifest + "?t=" + DateTime.UtcNow.Ticks, 2);
+                if (manifest != null) { source = candidate; break; }
+            }
             string status, version = "";
-            byte[] manifest = Fetch(root + "/manifest.txt?t=" + DateTime.UtcNow.Ticks, 3);
             if (manifest == null)
             {
                 status = "neterr";
@@ -1993,16 +2265,21 @@ namespace SimVoiceBridge
             }
             else
             {
+                bool viaMirror = source.PinnedRoot != null;
+                if (viaMirror != lastViaMirror) { Say(viaMirror ? "主站连不上，改走中转下载" : "主站恢复，改回主站下载"); lastViaMirror = viaMirror; }
                 int updated = 0, bad = 0, total = 0;
-                // 两步走：先把所有变了的文件下载、校验到内存；全部成功才一起替换。
+                // 两步走：先把所有变了的文件下载到 .part 并校验（断了下次接着下）；全部成功才一起替换。
                 // 有一个没下好就一个都不换，目录里始终是上一套完整版本（不会烧到新旧混合的脚本）。
-                var changed = new List<KeyValuePair<string, byte[]>>();
+                var changed = new List<string>();
                 var names = new List<string>();
+                string mirrorUrl = null, mirrorCa = null;
                 foreach (string raw in Encoding.UTF8.GetString(manifest).Split('\n'))
                 {
-                    string line = raw.Trim().TrimStart('\uFEFF');
+                    string line = raw.Trim().TrimStart('﻿');
                     if (line.Length == 0) continue;
                     if (line.StartsWith("# v ")) { version = line.Substring(4).Trim(); continue; }
+                    if (line.StartsWith("# mirror-ca ")) { mirrorCa = line.Substring(12).Trim(); continue; }
+                    if (line.StartsWith("# mirror ")) { mirrorUrl = line.Substring(9).Trim().TrimEnd('/'); continue; }
                     if (line.StartsWith("#")) continue;
                     string[] parts = line.Split(new[] { ' ', '\t' }, 2, StringSplitOptions.RemoveEmptyEntries);
                     if (parts.Length != 2) continue;
@@ -2012,16 +2289,17 @@ namespace SimVoiceBridge
                     string target = Path.Combine(folder, relative.Replace('/', '\\'));
                     try { if (File.Exists(target) && ShaFile(target) == hash) continue; }
                     catch (Exception) { }
-                    string url = root + "/files/" + string.Join("/", relative.Split('/').Select(Uri.EscapeDataString));
-                    byte[] data = Fetch(url, 4);
-                    if (data == null || Sha(data) != hash) { bad++; Say("没下好：" + relative); continue; }
-                    changed.Add(new KeyValuePair<string, byte[]>(target, data));
+                    string url = source.Files + string.Join("/", relative.Split('/').Select(Uri.EscapeDataString));
+                    if (!Download(source, url, target + ".part", hash, relative)) { bad++; Say("没下好：" + relative + "（下次接着下）"); continue; }
+                    changed.Add(target);
                     names.Add(relative);
                 }
-                if (bad > 0 && changed.Count > 0) Say("有文件没下好，这次一个都不替换（目录里还是上一套完整版本），稍后整套重下");
+                // 只有主站（正规证书）给的备用地址才记下来
+                if (token != null && !viaMirror && mirrorUrl != null && mirrorUrl.StartsWith("https://")) { Settings.MirrorUrl = mirrorUrl; Settings.MirrorCa = mirrorCa; }
+                if (bad > 0 && changed.Count > 0) Say("有文件没下好，这次先不替换（目录里还是上一套完整版本），下好的部分留着，下次接着下");
                 if (bad == 0 && changed.Count > 0)
                 {
-                    // 先把新文件都写成 .part（写不进去就一个都不动）；再逐个把旧文件改名成 .bak、新文件放进去。
+                    // 新文件都已在 .part 里；逐个把旧文件改名成 .bak、新文件放进去。
                     // 中途出错就把已放进去的撤掉、.bak 改回来：目录要么是整套新版，要么还是整套旧版。
                     var placed = new List<int>();
                     bool ok = true;
@@ -2029,12 +2307,7 @@ namespace SimVoiceBridge
                     {
                         for (int i = 0; i < changed.Count; i++)
                         {
-                            Directory.CreateDirectory(Path.GetDirectoryName(changed[i].Key));
-                            File.WriteAllBytes(changed[i].Key + ".part", changed[i].Value);
-                        }
-                        for (int i = 0; i < changed.Count; i++)
-                        {
-                            string target = changed[i].Key, backup = target + ".bak";
+                            string target = changed[i], backup = target + ".bak";
                             if (File.Exists(backup)) File.Delete(backup);
                             // 正在运行的 exe 不能删但能改名，所以统一用改名
                             if (File.Exists(target)) File.Move(target, backup);
@@ -2053,7 +2326,7 @@ namespace SimVoiceBridge
                             updated++;
                             Say("已更新 " + names[i]);
                             // 旧文件：删得掉就删；正在运行的 exe 删不掉，留着 .bak，下次同步再删
-                            try { File.Delete(changed[i].Key + ".bak"); } catch (Exception) { }
+                            try { File.Delete(changed[i] + ".bak"); } catch (Exception) { }
                         }
                     }
                     else
@@ -2062,7 +2335,7 @@ namespace SimVoiceBridge
                         var stuck = new List<string>();
                         foreach (int i in placed)
                         {
-                            string target = changed[i].Key, backup = target + ".bak";
+                            string target = changed[i], backup = target + ".bak";
                             try
                             {
                                 if (File.Exists(backup)) { if (File.Exists(target)) File.Delete(target); File.Move(backup, target); }
@@ -2070,8 +2343,6 @@ namespace SimVoiceBridge
                             }
                             catch (Exception) { stuck.Add(names[i]); }
                         }
-                        for (int i = 0; i < changed.Count; i++)
-                            try { if (File.Exists(changed[i].Key + ".part")) File.Delete(changed[i].Key + ".part"); } catch (Exception) { }
                         if (stuck.Count == 0)
                             Say("写不进去（文件被占用或磁盘满？），已恢复成上一套完整版本，稍后重试");
                         else
@@ -2081,11 +2352,12 @@ namespace SimVoiceBridge
                 }
                 status = bad > 0 ? "retry-" + bad : updated > 0 ? "updated-" + updated : "ok";
                 if (!quiet || updated > 0 || bad > 0 || version != lastVersion)
-                    Say(bad > 0 ? "还有 " + bad + " 个没同步好" : "已是最新：" + (version == "" ? total + " 个文件" : version) + "（" + folder + "）");
+                    Say(bad > 0 ? "还有 " + bad + " 个没同步好" : total == 0 ? "服务器上还没有可下载的文件" : "已是最新：" + (version == "" ? total + " 个文件" : version) + "（" + folder + "）");
                 if (bad == 0) lastVersion = version;
             }
-            Fetch(Site + "/v1/winsync-hb/" + key + "?s=" + status + "&v=" + Uri.EscapeDataString(version)
-                  + "&pc=" + Uri.EscapeDataString(Environment.MachineName) + "&app=helper", 1);
+            if (token == null)
+                Fetch(sources[0], LegacySite + "/v1/winsync-hb/" + key + "?s=" + status + "&v=" + Uri.EscapeDataString(version)
+                      + "&pc=" + Uri.EscapeDataString(Environment.MachineName) + "&app=helper", 1);
         }
     }
 
@@ -2145,6 +2417,45 @@ namespace SimVoiceBridge
             get { return Read("SyncKey", null) as string; }
             set { Write("SyncKey", string.IsNullOrEmpty(value) ? null : value); }
         }
+
+        /// 账号登录（辅助工具下载用）：服务器地址、邮箱、登录 token（Windows DPAPI 按当前用户加密后存注册表；密码不保存）。
+        public static string Server { get { return Read("Server", null) as string; } }
+        public static string Email { get { return Read("Email", null) as string; } }
+        public static string Token
+        {
+            get
+            {
+                var sealedToken = Read("TokenSealed", null) as byte[];
+                if (sealedToken == null) return null;
+                try
+                {
+                    return Encoding.UTF8.GetString(System.Security.Cryptography.ProtectedData.Unprotect(sealedToken, null,
+                        System.Security.Cryptography.DataProtectionScope.CurrentUser));
+                }
+                catch (Exception) { return null; }
+            }
+        }
+
+        public static void SaveAccount(string server, string email, string token)
+        {
+            Write("Server", server);
+            Write("Email", email);
+            Write("TokenSealed", System.Security.Cryptography.ProtectedData.Protect(Encoding.UTF8.GetBytes(token), null,
+                System.Security.Cryptography.DataProtectionScope.CurrentUser));
+            Write("MirrorUrl", null);
+            Write("MirrorCa", null);
+        }
+
+        public static void ClearAccount()
+        {
+            Write("TokenSealed", null);
+            Write("MirrorUrl", null);
+            Write("MirrorCa", null);
+        }
+
+        /// 主站连不上时的备用下载地址（这个账号的中转机）和它的根证书（base64），都是主站清单里给的。
+        public static string MirrorUrl { get { return Read("MirrorUrl", null) as string; } set { Write("MirrorUrl", string.IsNullOrEmpty(value) ? null : value); } }
+        public static string MirrorCa { get { return Read("MirrorCa", null) as string; } set { Write("MirrorCa", string.IsNullOrEmpty(value) ? null : value); } }
 
         public static string SyncFolder
         {
@@ -2283,9 +2594,9 @@ namespace SimVoiceBridge
                 catch (InvalidOperationException) { }
             };
             syncTimer.Interval = 15000;
-            syncTimer.Tick += delegate { if (Settings.SyncAuto) sync.Start(Settings.SyncKey, Settings.SyncFolder, true); };
+            syncTimer.Tick += delegate { if (Settings.SyncAuto) sync.Start(Settings.SyncFolder, true); };
             syncTimer.Start();
-            if (Settings.SyncAuto) sync.Start(Settings.SyncKey, Settings.SyncFolder, true);
+            if (Settings.SyncAuto) sync.Start(Settings.SyncFolder, true);
             engine.LogReceived += item =>
             {
                 Records.Add(item);
@@ -2507,7 +2818,7 @@ namespace SimVoiceBridge
                 window.SettingsChanged += delegate { RefreshChecks(); UpdateSleep(); };
                 window.QuitRequested += delegate { if (ConfirmQuit()) Quit(); };
                 window.BridgeToggled += on => SetBridge(on);
-                window.SyncNowRequested += delegate { sync.Start(Settings.SyncKey, Settings.SyncFolder, false); };
+                window.SyncNowRequested += delegate { sync.Start(Settings.SyncFolder, false); };
                 foreach (string line in syncLines) window.AppendSyncLog(line);
                 window.LogCleared += delegate { logLines.Clear(); };
                 window.WifiScanRequested += delegate { engine.SendSetup(new Dictionary<string, object> { { "cmd", "scan" } }); };
