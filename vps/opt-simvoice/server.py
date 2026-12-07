@@ -414,14 +414,26 @@ def _owner(row):
         return None
 
 
+def _col(row, key):
+    try:
+        return row[key]
+    except (IndexError, KeyError):
+        return None
+
+
 def relay_wanted(row):
     """这台设备勾了「经中转」，而且机主有中转机。"""
     return bool(row["voice_relay"]) and relay_of(_owner(row)) is not None
 
 
+def relay_fallback(row):
+    """没勾中转、但直连连不上，主控临时让它经中转（check_relay_fallback）。用户的设置不变。"""
+    return bool(_col(row, "relay_fb_since"))
+
+
 def relay_on(row):
-    """这台设备现在实际走不走中转：勾了，且机主的中转机在线。"""
-    return relay_wanted(row) and relay_alive(_owner(row))
+    """这台设备现在实际走不走中转：勾了（或正在自动兜底），且机主的中转机在线。"""
+    return (relay_wanted(row) or relay_fallback(row)) and relay_alive(_owner(row))
 
 
 def sip_target(row):
@@ -439,7 +451,8 @@ def sip_host_matches(row):
 def relay_endpoints(db):
     """经中转的网关端点 → 机主中转机的 IP（节点据此给端点设 media_address）。中转机掉线的不列（改回直连）。"""
     result = {}
-    for row in db.execute("SELECT sip_endpoint, owner_id FROM device WHERE sip_endpoint IS NOT NULL AND voice_relay=1"):
+    for row in db.execute("SELECT sip_endpoint, owner_id FROM device WHERE sip_endpoint IS NOT NULL "
+                          "AND (voice_relay=1 OR relay_fb_since IS NOT NULL)"):
         if relay_alive(row["owner_id"]):
             result[row["sip_endpoint"]] = relay_of(row["owner_id"])["host"]
     return result
@@ -449,7 +462,7 @@ def relay_map(db, owner):
     """给中转机的对照表：这个账号勾了中转的网关端点（SIP 用户名）→ 它选的节点；以及全部节点。不含任何密码。"""
     endpoints = {}
     for row in db.execute("SELECT id, name, sip_endpoint, sip_server FROM device "
-                          "WHERE sip_endpoint IS NOT NULL AND voice_relay=1 AND owner_id=?", (int(owner),)):
+                          "WHERE sip_endpoint IS NOT NULL AND (voice_relay=1 OR relay_fb_since IS NOT NULL) AND owner_id=?", (int(owner),)):
         endpoints[row["sip_endpoint"]] = dict(node=VOICE_ROUTES[voice_route_of(row["sip_server"])],
                                               route=voice_route_of(row["sip_server"]),
                                               name=row["name"] or ("SIM%d" % row["id"]))
@@ -588,8 +601,8 @@ def check_route_switch(db, device, now=None):
     只切回一次：原线路也连不上时不会来回切。返回切回时失败的线路名，其余情况返回 None。
     """
     now = time.time() if now is None else now
-    row = db.execute("SELECT sip_server,voice_relay,owner_id,sip_up,sip_host,route_prev,relay_prev,route_wait_since "
-                     "FROM device WHERE id=?", (device,)).fetchone()
+    row = db.execute("SELECT sip_server,voice_relay,owner_id,sip_up,sip_host,route_prev,relay_prev,route_wait_since,"
+                     "relay_fb_since FROM device WHERE id=?", (device,)).fetchone()
     if not row or not row["route_prev"]:
         return None
     if not sip_host_matches(row):
@@ -630,26 +643,75 @@ def select_voice_route(db, device, route, relay=None, automatic=False):
     else:
         previous, previous_relay = VOICE_ROUTES[current], None if automatic else int(current_relay)
     db.execute("UPDATE device SET sip_server=?,voice_relay=?,route_prev=?,relay_prev=?,route_wait_since=NULL,"
-               "route_failed=NULL,route_failed_at=NULL WHERE id=?",
+               "route_failed=NULL,route_failed_at=NULL,relay_fb_since=NULL,relay_fb_wait=NULL WHERE id=?",
                (VOICE_ROUTES[route], int(relay), previous, previous_relay, device))
     return relay != current_relay
 
 
 RELAY_DEFAULT_RETRY = 3600   # 自动勾中转没连上，退回直连后隔多久再自动试
 
+# 直连兜底（2026-12-07）：国内的板子没勾中转、所选节点直连连不上时，自动临时经机主的中转机（阿里云）连同一个节点；
+# 经中转 RELAY_FALLBACK_RETRY 后回头再试直连，还不行就再经中转。用户的设置（节点、中转开关）始终不变，
+# App 打电话照旧连节点（节点不变，只是板子那一段绕阿里云）。只对出口在国内（egress_cc=CN）的板子生效。
+RELAY_FALLBACK_AFTER = 180
+RELAY_FALLBACK_RETRY = 3600
+
+
+def check_relay_fallback(db, device, now=None):
+    """心跳 / sip-state 后调用。返回 True = 这台板子该连的地址变了（调用方要同步节点策略）。"""
+    now = time.time() if now is None else now
+    row = db.execute("SELECT sip_endpoint,sip_server,voice_relay,owner_id,claimed,egress_cc,sip_up,sip_host,"
+                     "route_prev,relay_fb_since,relay_fb_wait FROM device WHERE id=?", (device,)).fetchone()
+    if not row:
+        return False
+    active = bool(row["relay_fb_since"])
+    eligible = bool(row["sip_endpoint"] and row["claimed"] and not row["voice_relay"] and not row["route_prev"]
+                    and row["egress_cc"] == "CN" and relay_alive(row["owner_id"]))
+    if not eligible:
+        if active or row["relay_fb_wait"]:
+            db.execute("UPDATE device SET relay_fb_since=NULL,relay_fb_wait=NULL WHERE id=?", (device,))
+        return active
+    if not sip_host_matches(row):
+        return False             # 板子还没换到该连的地址（可能在通话），先不计时
+    if row["sip_up"]:
+        if row["relay_fb_wait"]:
+            db.execute("UPDATE device SET relay_fb_wait=NULL WHERE id=?", (device,))
+        if active and now - row["relay_fb_since"] >= RELAY_FALLBACK_RETRY:
+            db.execute("UPDATE device SET relay_fb_since=NULL,relay_fb_wait=NULL WHERE id=?", (device,))
+            print("RELAY_FALLBACK device=%s retry_direct" % device, flush=True)
+            return True
+        return False
+    if not row["relay_fb_wait"]:
+        db.execute("UPDATE device SET relay_fb_wait=? WHERE id=?", (now, device))
+        return False
+    if now - row["relay_fb_wait"] < RELAY_FALLBACK_AFTER:
+        return False
+    # 当前这条（直连或兜底中转）连续不通：换另一条。两条都不通就来回试，每条给 3 分钟。
+    db.execute("UPDATE device SET relay_fb_since=?,relay_fb_wait=NULL WHERE id=?",
+               (None if active else now, device))
+    print("RELAY_FALLBACK device=%s %s" % (device, "relay_failed_back_to_direct" if active else "direct_failed_use_relay"),
+          flush=True)
+    return True
+
 
 def apply_relay_default(db, device, data, now=None):
-    """家用烧录包（预置了家里 Wi‑Fi，人在国内）的板子心跳带 relay_default=1：
-    「经中转」开关从没设过（NULL）、已认领、机主有中转机时，自动勾上，节点不变。
-    用户之后在 App 里关掉就存成 0，不会再被勾回来；机主还没有中转机时先不动，等有了再勾。
-    自动勾上后 3 分钟没注册上会退回「没设置过」（check_route_switch），隔 RELAY_DEFAULT_RETRY 再试。
-    返回 True = 这次勾上了（调用方要马上同步节点策略）。"""
+    """家用烧录包（预置了家里 Wi‑Fi，人在国内）的板子心跳带 relay_default=1，「经中转」开关从没设过（NULL）、已认领时：
+    - 有香港节点（hk）：默认选香港、直连；连不上由 check_relay_fallback 自动经阿里云兜底。
+    - 没有香港节点（老配置）：机主有中转机时自动勾中转，节点不变；用户关掉存成 0 不再勾回；
+      自动勾上后 3 分钟没注册上会退回「没设置过」（check_route_switch），隔 RELAY_DEFAULT_RETRY 再试。
+    返回 True = 这次改了（调用方要马上同步节点策略）。"""
     if data.get("relay_default") != 1:
         return False
     now = time.time() if now is None else now
     row = db.execute("SELECT sip_server,voice_relay,owner_id,claimed,route_failed,route_failed_at "
                      "FROM device WHERE id=?", (device,)).fetchone()
-    if not row or row["voice_relay"] is not None or not row["claimed"] or relay_of(row["owner_id"]) is None:
+    if not row or row["voice_relay"] is not None or not row["claimed"]:
+        return False
+    if "hk" in VOICE_ROUTES:
+        db.execute("UPDATE device SET sip_server=?,voice_relay=0,route_prev=NULL,relay_prev=NULL,route_wait_since=NULL,"
+                   "relay_fb_since=NULL,relay_fb_wait=NULL WHERE id=?", (VOICE_ROUTES["hk"], device))
+        return True
+    if relay_of(row["owner_id"]) is None:
         return False
     if row["route_failed"] == "中转" and row["route_failed_at"] and now - row["route_failed_at"] < RELAY_DEFAULT_RETRY:
         return False
@@ -857,7 +919,7 @@ def list_devices(db, now=None, owner_id=None):
     sql = ("SELECT id,log_gen,name,location,capabilities,seen,version,sim_mcc,mnc,own,imei,sip_endpoint,dial_prefix,ota_state,sip_server,voice_relay,owner_id,sip_up,sip_host,sip_state_at,route_failed,route_failed_at "
            ",net,model,update_requested_at,reboot_requested_at,sim_type,net_caps,bridge_os,wifi_ssid,wifi_password,wifi_rev,wifi_applied_rev,route_test,route_test_at"
            ",wifi_rssi,cell_usage,net_api,log_until,egress_ip,egress_asn,egress_cc,egress_name"
-           ",quiet_fly,quiet_fly_at"
+           ",quiet_fly,quiet_fly_at,relay_fb_since"
            " FROM device WHERE claimed=1")
     args = ()
     if owner_id is not None:
@@ -880,6 +942,8 @@ def list_devices(db, now=None, owner_id=None):
                           relay=relay_wanted(row), relay_available=relay_of(row["owner_id"]) is not None,
                           relay_name=(relay_of(row["owner_id"]) or {}).get("name") or None,
                           relay_down=relay_wanted(row) and not relay_alive(row["owner_id"]),
+                          # 没勾中转，但直连连不上，主控正临时让它经中转（App 可提示「已自动经中转」）。
+                          relay_fallback=relay_fallback(row) and relay_alive(row["owner_id"]),
                           route_ready=voice_route_ready(row, bool(row["seen"] and now - row["seen"] < 90)),
                           # 刚因为连不上而自动切回时，这里是连不上的线路名，App 据此提示。
                           route_failed=row["route_failed"] if row["route_failed_at"]
@@ -2336,7 +2400,9 @@ def init(path, owner_email=None):
                              # 静音 / 关机时段的进行状态（JSON：mode/start/end），结束时据此发一条汇总。
                              ("quiet_state", "TEXT"),
                              # 经阿里云中转（北京）开关，和切换判定时的原值。
-                             ("voice_relay", "INTEGER"), ("relay_prev", "INTEGER")):
+                             ("voice_relay", "INTEGER"), ("relay_prev", "INTEGER"),
+                             # 直连连不上时的自动兜底（check_relay_fallback）：开始经中转的时间、直连/中转开始不通的时间。
+                             ("relay_fb_since", "REAL"), ("relay_fb_wait", "REAL")):
             if column not in existing_device:
                 db.execute("ALTER TABLE device ADD COLUMN %s %s" % (column, kind))
         # 上网方式协议 v1（Air8000W 2.1.0 起）：新列、卡策略表。老设备不上报 network_api，不受影响。
@@ -4754,7 +4820,7 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                 store_sip_state(db, device, data)
                 failed_route = check_route_switch(db, device)
                 report_route_failure(db, path, device, failed_route)
-                if failed_route:
+                if check_relay_fallback(db, device) or failed_route:
                     db.commit()
                     write_policy(path, voice_root, owner_id)
                 # 定时关机（2.4.5 起）：板子报现在是不是按计划开着飞行模式。没报（老脚本）就不动。
@@ -4829,7 +4895,8 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                 if apply_relay_default(db, device, data):
                     db.commit()
                     write_policy(path, voice_root, owner_id)
-                sip_server_row = db.execute("SELECT sip_server,voice_relay,owner_id FROM device WHERE id=?", (device,)).fetchone()
+                sip_server_row = db.execute("SELECT sip_server,voice_relay,owner_id,relay_fb_since FROM device WHERE id=?",
+                                            (device,)).fetchone()
                 if claim_row and (claim_row["claimed"] in (0, None)):
                     want = data.get("claim_code_hash")
                     if isinstance(want, str) and re.fullmatch(r"[0-9a-fA-F]{64}", want):
@@ -4895,7 +4962,7 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                         item = claim_command()
                         # 用户刚切了线路：不等这轮心跳挂满，立刻把新地址告诉网关。
                         # 用户刚点了重启：同样立刻结束挂起，让下一段响应把 reboot 带回去。
-                        latest = db.execute("SELECT sip_server,voice_relay,owner_id,reboot_requested_at,route_test_requested_at "
+                        latest = db.execute("SELECT sip_server,voice_relay,owner_id,relay_fb_since,reboot_requested_at,route_test_requested_at "
                                             "FROM device WHERE id=?", (device,)).fetchone()
                         changed = latest and sip_server_row and sip_target(latest) != sip_target(sip_server_row)
                         reboot_waiting = bool(latest and latest["reboot_requested_at"])
@@ -5004,7 +5071,7 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                 net_mode.store_device_state(db, device, data)
                 failed_route = check_route_switch(db, device)
                 report_route_failure(db, path, device, failed_route)
-                if failed_route:
+                if check_relay_fallback(db, device) or failed_route:
                     db.commit()
                     write_policy(path, voice_root, owner_id)
                 db.commit()

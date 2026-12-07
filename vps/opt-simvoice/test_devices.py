@@ -247,6 +247,104 @@ class DeviceTests(unittest.TestCase):
         poll({"relay_default": 1})
         self.assertEqual(relay(), 0)                       # 用户关掉的不再勾回
 
+    def test_relay_fallback_when_direct_fails(self):
+        """国内板子没勾中转、直连 3 分钟连不上：自动经中转连同一个节点（设置不变，App 照旧连节点）；
+        经中转一小时后回头试直连，又不行再经中转；中转也不通就切回直连。"""
+        relay_ip = "203.0.113.50"
+        db = sqlite3.connect(self.path)
+        db.execute("UPDATE device SET sip_endpoint='1101',egress_cc='CN' WHERE id=1")
+        db.commit(); db.close()
+        self.assertEqual(self.relay_map(relay_ip, self.app_token)[0], 200)
+        self.call("devices/1/route", {"route": "us2", "relay": False})
+        db = sqlite3.connect(self.path); db.row_factory = sqlite3.Row
+        db.execute("UPDATE device SET route_prev=NULL WHERE id=1")
+        target = lambda: server.sip_target(db.execute("SELECT * FROM device WHERE id=1").fetchone())
+        state = lambda up, host: db.execute("UPDATE device SET sip_up=?,sip_host=? WHERE id=1", (int(up), host))
+        # 直连通：不动
+        state(True, "node2.example.test")
+        self.assertFalse(server.check_relay_fallback(db, 1, now=1000))
+        # 直连不通：3 分钟内不动，满 3 分钟改经中转
+        state(False, "node2.example.test")
+        self.assertFalse(server.check_relay_fallback(db, 1, now=1000))
+        self.assertFalse(server.check_relay_fallback(db, 1, now=1100))
+        self.assertTrue(server.check_relay_fallback(db, 1, now=1181))
+        self.assertEqual(target(), relay_ip)
+        self.assertEqual(server.relay_endpoints(db), {"1101": relay_ip})
+        self.assertEqual(server.relay_map(db, self.owner_of(1))["endpoints"]["1101"]["node"], "node2.example.test")
+        row = db.execute("SELECT sip_server,voice_relay FROM device WHERE id=1").fetchone()
+        self.assertEqual((row["sip_server"], row["voice_relay"]), ("node2.example.test", 0))   # 用户设置不变
+        db.commit()
+        item = next(x for x in self.call("devices")[1]["items"] if x["id"] == 1)
+        self.assertEqual((item["relay"], item["relay_fallback"], item["route"]), (False, True, "us2"))
+        # 板子还没换过去（还报直连地址）：不计时
+        self.assertFalse(server.check_relay_fallback(db, 1, now=1500))
+        # 经中转注册上了：一小时内保持，满一小时回头试直连
+        state(True, relay_ip)
+        self.assertFalse(server.check_relay_fallback(db, 1, now=2000))
+        self.assertTrue(server.check_relay_fallback(db, 1, now=1181 + server.RELAY_FALLBACK_RETRY))
+        self.assertEqual(target(), "node2.example.test")
+        self.assertEqual(server.relay_endpoints(db), {})
+        # 直连还是不通：再经中转
+        state(False, "node2.example.test")
+        self.assertFalse(server.check_relay_fallback(db, 1, now=5000))
+        self.assertTrue(server.check_relay_fallback(db, 1, now=5181))
+        self.assertEqual(target(), relay_ip)
+        # 中转也不通：3 分钟后切回直连
+        state(False, relay_ip)
+        self.assertFalse(server.check_relay_fallback(db, 1, now=6000))
+        self.assertTrue(server.check_relay_fallback(db, 1, now=6181))
+        self.assertEqual(target(), "node2.example.test")
+        # 用户手动切线路：兜底状态清掉
+        state(False, "node2.example.test")
+        server.check_relay_fallback(db, 1, now=7000)
+        server.check_relay_fallback(db, 1, now=7181)
+        self.assertEqual(target(), relay_ip)
+        db.commit(); db.close()
+        self.call("devices/1/route", {"route": "us1"})
+        db = sqlite3.connect(self.path); db.row_factory = sqlite3.Row
+        self.assertIsNone(db.execute("SELECT relay_fb_since FROM device WHERE id=1").fetchone()[0])
+        db.close()
+
+    def test_relay_fallback_only_for_cn_direct_with_live_relay(self):
+        """不在国内、勾了中转、机主没有中转机（或中转机掉线）的板子都不兜底；中转机掉线时已在兜底的清掉。"""
+        relay_ip = "203.0.113.50"
+        db = sqlite3.connect(self.path); db.row_factory = sqlite3.Row
+        db.execute("UPDATE device SET sip_endpoint='1101',egress_cc='CA',sip_up=0,sip_host=? WHERE id=1",
+                   (server.VOICE_ROUTES["us1"],))
+        db.commit()
+        self.assertFalse(server.check_relay_fallback(db, 1, now=1000))
+        self.assertFalse(server.check_relay_fallback(db, 1, now=2000))       # 加拿大：不兜底
+        db.execute("UPDATE device SET egress_cc='CN' WHERE id=1")
+        self.assertFalse(server.check_relay_fallback(db, 1, now=3000))
+        self.assertFalse(server.check_relay_fallback(db, 1, now=4000))       # 没有中转机：不兜底
+        db.commit(); db.close()
+        self.assertEqual(self.relay_map(relay_ip, self.app_token)[0], 200)
+        owner = self.owner_of(1)
+        db = sqlite3.connect(self.path); db.row_factory = sqlite3.Row
+        server.check_relay_fallback(db, 1, now=5000)
+        self.assertTrue(server.check_relay_fallback(db, 1, now=5181))
+        server.RELAYS[owner]["seen"] -= server.RELAY_DOWN_AFTER + 1          # 中转机掉线：清掉兜底
+        self.assertTrue(server.check_relay_fallback(db, 1, now=5200))
+        self.assertIsNone(db.execute("SELECT relay_fb_since FROM device WHERE id=1").fetchone()[0])
+        db.close()
+
+    def test_home_firmware_defaults_to_hk_direct(self):
+        """有香港节点时，家用烧录包第一次上线默认选香港直连（不再默认勾中转）；用户设过的不改。"""
+        from unittest import mock
+        routes = dict(server.VOICE_ROUTES, hk="hk.example.test")
+        with mock.patch.object(server, "VOICE_ROUTES", routes):
+            db = sqlite3.connect(self.path)
+            db.execute("UPDATE device SET sip_endpoint='1101' WHERE id=1")
+            db.commit(); db.close()
+            body = self.call("device/poll", {"ready": True, "relay_default": 1}, token=self.legacy_token)[1]
+            self.assertEqual(body["sip_server"], "hk.example.test")
+            row = sqlite3.connect(self.path).execute("SELECT sip_server,voice_relay FROM device WHERE id=1").fetchone()
+            self.assertEqual(row, ("hk.example.test", 0))
+            self.call("devices/1/route", {"route": "us2"})
+            self.call("device/poll", {"ready": True, "relay_default": 1}, token=self.legacy_token)
+            row = sqlite3.connect(self.path).execute("SELECT sip_server FROM device WHERE id=1").fetchone()
+            self.assertEqual(row[0], "node2.example.test")
+
     def test_relay_default_failure_retries_later(self):
         """自动勾的中转 3 分钟没注册上：退回「没设置过」、不推提醒；一小时内不再自动勾，过了再试。"""
         relay_ip = "203.0.113.50"

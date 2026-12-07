@@ -167,7 +167,7 @@ def release_device(db, device_id, actor_id, mode, by_admin=False, now=None):
     # 否则它永远 403、不更新在线时间，新机主认领时只会看到「超过 30 分钟没上报」（2026-12-07 真板踩到）。
     # voice_relay 清回「没设置过」：中转是上一任机主的选择，新机主认领时按固件的 relay_default 重新决定。
     db.execute("UPDATE device SET claimed=0, owner_id=NULL, claim_code=NULL, claim_code_at=NULL, "
-               "device_key_hash=NULL, voice_relay=NULL WHERE id=?", (int(device_id),))
+               "device_key_hash=NULL, voice_relay=NULL, relay_fb_since=NULL, relay_fb_wait=NULL WHERE id=?", (int(device_id),))
     device_log.reset_owner(db, int(device_id), now)
     log_owner(db, device_id, owner, None, now)
     if row["imei"]:
