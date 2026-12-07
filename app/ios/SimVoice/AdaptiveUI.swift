@@ -12,7 +12,7 @@ enum AdaptiveWidthClass {
 
 /// 一页（或一个子区域）的可用尺寸，以及由它推导出来的常用数值。
 ///
-// / 按苹果官方指南：
+/// 按苹果官方指南：
 struct AdaptiveMetrics {
     let size: CGSize
     let horizontalSizeClass: UserInterfaceSizeClass?
@@ -66,7 +66,7 @@ struct AdaptiveMetrics {
 
     /// 会话气泡的最大宽度。
     /// compact：约占 80%（留出对侧空白，能看出左右方向）；regular 78%；
-    /// 宽屏（Duo 内屏 / iPad）：62% 且不超过 560pt —— 不再按「横屏/竖屏」切换（内屏不遵循方向）。
+    /// 宽屏（Duo 内屏 / iPad）：62% 且不超过 560pt。内屏不遵循方向，所以不按横竖屏切换。
     var bubbleMaxWidth: CGFloat {
         let ratio: CGFloat
         switch widthClass {
@@ -171,3 +171,23 @@ struct AdaptiveStatusRow<Nodes: View, Status: View>: View {
         }
     }
 }
+
+/// 列表空着时的统一占位：图标 + 标题 + 一行说明，居中、不画分隔线。
+struct EmptyState: View {
+    let icon: String
+    let title: String
+    var detail: String = ""
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 34, weight: .light)).foregroundStyle(Color("AccentColor"))
+            Text(title).font(.headline)
+            if !detail.isEmpty {
+                Text(detail).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 28)
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+    }
+}
+

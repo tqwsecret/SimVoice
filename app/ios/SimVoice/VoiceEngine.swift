@@ -38,7 +38,7 @@ struct WebVoice: Codable, Equatable {
 
     /// 只接受自己站点的节点：主机名必须是主控或站点子域，路径只能是 /字母数字。
     var valid: Bool {
-        // 分机号 = 账号编号 × 10000 + 1（2026-11-29 起，5 位以上）；老的 4 位号也认，免得主控还没迁移时打不了电话。
+        // 分机号 = 账号编号 × 10000 + 1（5 位以上）；老的 4 位号也认，主控没迁移时也能打。
         guard (4...9).contains(username.count), username.allSatisfy(\.isNumber), password.count >= 32, !servers.isEmpty else { return false }
         return servers.allSatisfy { server in
             (server.host == SiteConfig.serverHost || server.host.hasSuffix(SiteConfig.routeSuffix))
@@ -47,7 +47,7 @@ struct WebVoice: Codable, Equatable {
     }
 }
 
-/// /v1/voice/account 的回包（旧 UDP 字段不再使用，只取 web）。
+/// /v1/voice/account 的回包（只取 web）。
 private struct VoiceAccountReply: Decodable {
     struct Web: Decodable {
         struct Turn: Decodable { let username: String; let credential: String; let urls: [String] }
@@ -87,7 +87,7 @@ private enum VoiceVault {
         guard result == errSecSuccess else { throw VoiceError.storage }
         SecItemDelete(legacy as CFDictionary)
     }
-    // / 退出/换账号时必须把通话凭据从 Keychain 删掉，否则下一个账号会继续用它。
+    /// 退出/换账号时必须把通话凭据从 Keychain 删掉，否则下一个账号会继续用它。
     static func delete() {
         SecItemDelete(query as CFDictionary)
         SecItemDelete(legacy as CFDictionary)
@@ -197,7 +197,7 @@ struct VoiceHistory: Codable, Identifiable {
 }
 
 @MainActor final class VoiceEngine: ObservableObject {
-    // / 全 App 唯一的通话引擎：VoIP 推送可能在根视图建好之前就把 App 唤醒
+    /// 全 App 唯一的通话引擎：VoIP 推送可能在根视图建好之前就把 App 唤醒
     /// （甚至进程原本已被系统杀掉），推送处理必须能拿到「那个接了 CallKit 回调的」实例。
     static let shared = VoiceEngine()
     @Published private(set) var configured = false
@@ -207,7 +207,7 @@ struct VoiceHistory: Codable, Identifiable {
     // false：退到后台就注销 SIP，后台/锁屏来电靠 VoIP 推送唤醒后再注册。
     // true：退到后台**不**注销——音频保活让 App 一直活着，注册一直有效，来电可以实时进来。
     var keepRegisteredInBackground = false
-    // / SIM 的 MCC（IMSI 前 3 位），由 App 从 /v1/status 的 sim_mcc 同步进来。
+    /// SIM 的 MCC（IMSI 前 3 位），由 App 从 /v1/status 的 sim_mcc 同步进来。
     /// 拨号不带「+」时用它查国家码（照手机规则）；nil = 还没识别出来，这时只接受带 + 的号码。
     var simMCC: String?
     var dialPrefix = ""
@@ -215,7 +215,7 @@ struct VoiceHistory: Codable, Identifiable {
     var dialDevice: Int? = nil
     // 这张卡的语音线路服务器；和账号主服务器不同时，去电直接连它。
     var dialHost: String? = nil
-    // / 把「这次用哪台」的拨号参数**立刻**写进通话模块。
+    /// 把「这次用哪台」的拨号参数**立刻**写进通话模块。
     /// 根视图那 1 秒轮询也会做同样的事，但那是异步窗口：切完 SIM 立刻拨号可能仍用上一台的参数。
     /// - 传 nil（还没拿到设备列表）＝ 老路径：前缀空、端点 1001。
     /// - 那台没有语音能力时 `dialEndpoint = nil`，拨号会给出明确提示（不会静默拨错）。
@@ -240,8 +240,7 @@ struct VoiceHistory: Codable, Identifiable {
     @Published private(set) var operationPending = false
     @Published private(set) var muted = false
     @Published private(set) var speaker = false
-    /// 用户想不想开外放（拨号还没接通时就能点）。系统激活音频、接通时都按它重新设置，
-    /// 不再在接通那一刻强制切回听筒（以前拨号时开了外放，一接通就被关掉）。
+    /// 用户想不想开外放（拨号还没接通时就能点）。系统激活音频、接通时都按它重新设置。
     private var wantSpeaker = false
     @Published private(set) var history: [VoiceHistory] = []
     @Published var notice = ""
@@ -261,7 +260,7 @@ struct VoiceHistory: Codable, Identifiable {
     private var foreground = true
     private var routeObserver: NSObjectProtocol?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
-    // / 系统批准去电后要拨的号码（补好国家码后的真实号码 + 是否回声测试）。
+    /// 系统批准去电后要拨的号码（补好国家码后的真实号码 + 是否回声测试）。
     private var pendingDial: (number: String, echo: Bool)?
     private var pushIncoming: (number: String, id: String, device: Int?)?
     private var pushAnswered = false
@@ -437,7 +436,7 @@ struct VoiceHistory: Codable, Identifiable {
         notice = "系统通话界面不可用（\(reason)），已改用 App 内通话界面"
     }
 
-    // / 首帧之后再恢复上次保存的通话凭据（已配置过就什么都不做）。
+    /// 首帧之后再恢复上次保存的通话凭据（已配置过就什么都不做）。
     func restoreOnFirstActive() {
         guard !configured else { return }
         guard let saved = VoiceVault.load(), saved.valid else { return }
@@ -445,14 +444,14 @@ struct VoiceHistory: Codable, Identifiable {
         warmUpMicrophonePermission()
     }
 
-    // / 接听/拨号那一刻才要权限时，锁屏下系统授权弹窗出不来，
+    /// 接听/拨号那一刻才要权限时，锁屏下系统授权弹窗出不来，
     /// requestRecordPermission 的回调一直不返回 → 接听卡住，对方听到的就是「一直响铃没人接」。
     /// 这里在「启用通话 / 启动恢复」这种必然前台的时机先把权限问掉，来电时直接拿到结果。
     private func warmUpMicrophonePermission() {
         Task { _ = await self.microphoneAllowed() }
     }
 
-    // / 退出登录：把这一整套 SIP 身份彻底销毁。
+    /// 退出登录：把这一整套 SIP 身份彻底销毁。
     func shutdownForLogout() {
         teardownSIP()
         wipeLocalCallData()
@@ -466,12 +465,12 @@ struct VoiceHistory: Codable, Identifiable {
         notice = ""
     }
 
-    // / 换账号登录：先卸掉上一个账号的身份，随后由根视图重新领取新的。
+    /// 换账号登录：先卸掉上一个账号的身份，随后由根视图重新领取新的。
     // 不在这里删本机数据：同账号重新登录（401 过期、改密）也会走这里，删了就找不回。
     func resetForAccount() { teardownSIP() }
 
     /// 清掉只属于这个账号的本机数据：通话记录、本机录音、服务器录音缓存。
-    /// 用户定 2026-11-30：退出登录一并删除，换账号不能看到上一个账号的号码和录音。
+    /// 退出登录一并删除：换账号不能看到上一个账号的号码和录音。
     func wipeLocalCallData() {
         localWipeGeneration += 1
         historyAccount = ""
@@ -944,7 +943,7 @@ struct VoiceHistory: Codable, Identifiable {
         guard answered, let media, !digit.isEmpty else { return }
         media.sendDtmf(digit)
     }
-    // / 删除本机通话历史：按 id 精确删；合并行再按号码后 10 位 + 时间接近兜底。
+    /// 删除本机通话历史：按 id 精确删；合并行再按号码后 10 位 + 时间接近兜底。
     func removeHistory(id: String, number: String, date: Date?, device: Int?) {
         let digits = String(number.filter(\.isNumber).suffix(10))
         history.removeAll { item in
@@ -1017,7 +1016,6 @@ struct CallsView: View {
         var rows = local
         var available = Set(local.indices)
         // 只吸收顶部筛选所选网关的通话事件（store.calls(device:) 已按设备过滤）。
-        // 本页不再自己存一份筛选，直接用全局那一个选择。
         for call in store.calls(device: store.activeDevice) {
             guard let callDate = call.date else {
                 // 网关事件没有可解析的时间时不再判重（与旧行为一致），照常显示。
@@ -1069,7 +1067,9 @@ struct CallsView: View {
                     Text(lang.t("未接来电")).tag(1)
                 }.pickerStyle(.segmented).listRowBackground(Color(.systemBackground))
                 if shown.isEmpty {
-                    Text(scope == 0 ? lang.t("尚无通话记录") : lang.t("没有未接来电")).foregroundStyle(.secondary)
+                    EmptyState(icon: scope == 0 ? "phone" : "phone.arrow.down.left",
+                               title: scope == 0 ? lang.t("尚无通话记录") : lang.t("没有未接来电"),
+                               detail: scope == 0 ? lang.t("打出和接到的电话会显示在这里。") : "")
                 }
                 ForEach(shown) { row in
                     HStack(spacing: 12) {
@@ -1219,7 +1219,7 @@ struct KeypadView: View {
     @ObservedObject private var lang = LanguageManager.shared
     /// 只列有语音能力的网关：纯短信网关选进来也拨不出去（dialEndpoint 会是 nil）。
     private var voiceGateways: [DeviceInfo] { store.devices.filter { ($0.capabilities ?? []).contains("voice") } }
-    // / 这次**实际**会用哪台拨出去：选中项有语音能力就用它，
+    /// 这次**实际**会用哪台拨出去：选中项有语音能力就用它，
     /// 否则退回第一台可语音网关。**显示必须与实际一致** —— 否则会出现「标题写着 SIM1、实际却走别的」。
     private var dialGateway: DeviceInfo? {
         // 和根视图每秒同步的、通话记录回拨用的是同一个来源（store.voiceDeviceInfo），三处不会走不同的卡。
@@ -1238,7 +1238,7 @@ struct KeypadView: View {
         NavigationStack {
             GeometryReader { proxy in
                 let m = AdaptiveMetrics(size: proxy.size, horizontalSizeClass: hSize)
-                // 键位尺寸全部从容器算出来，不再写死 89/23/19：
+                // 键位尺寸全部从容器算出来：
                 //   · 宽度：原生是 3×89pt + 2×23pt，小屏按比例缩，大屏不放大超过 89（再大就像玩具）；
                 //   · 高度：先扣掉号码行/拨号键/底部留白，再按「4 行数字 + 1 行拨号键」分配；
                 //     横屏或键盘顶起时自动缩到 48~56；仍然放不下就整页允许滚动，绝不硬塞到屏幕外。
@@ -1377,7 +1377,7 @@ struct ActiveCallView: View {
     @ObservedObject private var lang = LanguageManager.shared
     /// 键盘是否展开（原生默认收起）。
     @State private var showKeypad = false
-    // / 通话中按过的数字（显示在键盘上方；挂断/收起键盘时清空）。
+    /// 通话中按过的数字（显示在键盘上方；挂断/收起键盘时清空）。
     @State private var enteredDigits = ""
     private let keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"]
 
@@ -1385,7 +1385,7 @@ struct ActiveCallView: View {
     private var contactName: String? { Store.shared.contactName(for: voice.remoteNumber) }
 
     /// 圆底图标 + 下方小字（原生那一排的样式）。圆底是品牌浅蓝的低透明度玻璃感，不是苹果的系统灰。
-    // / 圆的大小由外面按可用宽高算出来（小屏 52、Pro Max 可到 74）。
+    /// 圆的大小由外面按可用宽高算出来（小屏 52、Pro Max 可到 74）。
     /// `active` = 正在生效的开关（录音中、外放中）：图标与文字变成红/亮色，一眼能看出状态。
     @ViewBuilder private func control(_ title: String, _ symbol: String, size: CGFloat,
                                       active: Bool = false, selected: Bool = false,
@@ -1551,7 +1551,7 @@ private struct VoiceRow: Identifiable, Hashable {
     let transcript: String?
     let status: String?
     let url: URL?          // 已经落在沙盒里的音频文件；nil = 还没下载到本机
-    // / 这段服务器录音属于哪台网关（本机录音没有这个概念，恒为 nil）。
+    /// 这段服务器录音属于哪台网关（本机录音没有这个概念，恒为 nil）。
     let device_id: Int?
 }
 
@@ -1568,7 +1568,7 @@ private let voiceClockFormat: DateFormatter = {
     return formatter
 }()
 
-// 改成 Codable：拉取成功后要把这些行落盘，
+// Codable：拉取成功后要把这些行落盘，
 // 冷启动/离线时先读回来展示，否则 App 重启后列表为空、缓存过的 WAV 也没有行可选。
 private struct ServerRecording: Codable, Identifiable, Equatable {
     let transcript_status: String?
@@ -1579,7 +1579,7 @@ private struct ServerRecording: Codable, Identifiable, Equatable {
     let kind: String
     let created_at: Double
     let duration: Double
-    // / 这段录音是哪台网关的通话；老服务端/老缓存没有这个键时为 nil，一律当设备 1。
+    /// 这段录音是哪台网关的通话；老服务端/老缓存没有这个键时为 nil，一律当设备 1。
     let device_id: Int?
 }
 private struct RecordingDeleteReply: Decodable { let ok: Bool }
@@ -1722,9 +1722,9 @@ struct VoicemailView: View {
     @EnvironmentObject var voice: VoiceEngine
     @ObservedObject private var lang = LanguageManager.shared
     @Environment(\.horizontalSizeClass) private var hSize
-    // / 内屏两栏时右侧选中的那条录音。
+    /// 内屏两栏时右侧选中的那条录音。
     @State private var selectedRow: VoiceRow?
-    // / 与短信页一致：按窗口宽度 45% 分配侧栏，夹在 300~440。
+    /// 与短信页一致：按窗口宽度 45% 分配侧栏，夹在 300~440。
     @State private var containerWidth: CGFloat = 0
     private var sidebarIdealWidth: CGFloat {
         min(440, max(300, (containerWidth > 0 ? containerWidth : 700) * 0.45))
@@ -1842,10 +1842,11 @@ struct VoicemailView: View {
     }
     @ViewBuilder private func voiceRows(selectable: Bool) -> some View {
         if !notice.isEmpty {
-            Text(lang.t(notice)).font(.footnote).foregroundStyle(.secondary)
+            Label(lang.t(notice), systemImage: "exclamationmark.circle")
+                .font(.footnote).foregroundStyle(.secondary).listRowSeparator(.hidden)
         }
         if items.isEmpty {
-            Text(lang.t("尚无语音留言")).foregroundStyle(.secondary)
+            EmptyState(icon: "recordingtape", title: lang.t("尚无语音留言"), detail: lang.t("没接到的来电留言会显示在这里。"))
         }
         ForEach(items) { row in
             if selectable {
@@ -2197,7 +2198,7 @@ final class CallKitManager: NSObject {
     var onEnd: (() -> Void)?
     var onMute: ((Bool) -> Void)?
     var onAudio: ((Bool, AVAudioSession) -> Void)?
-    // / 系统通话页上的数字键盘（例如拨打分机号）。
+    /// 系统通话页上的数字键盘（例如拨打分机号）。
     var onDtmf: ((String) -> Void)?
     /// CallKit 是否真的接管了这一通：接管时由 didActivate 打开 WebRTC 音频，
     /// 否则 App 自己打开（不然没人激活音频会话 —— 会没声音）。
@@ -2351,7 +2352,7 @@ extension CallKitManager: CXProviderDelegate {
         onMute?(action.isMuted)
     }
 
-    // / 系统键盘按下的数字 → 转发给 SIP。
+    /// 系统键盘按下的数字 → 转发给 SIP。
     func provider(_ provider: CXProvider, perform action: CXPlayDTMFCallAction) {
         action.fulfill()
         CallDebug.log("callkit dtmf \(action.digits)")

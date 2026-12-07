@@ -150,7 +150,7 @@ enum L10n {
         "旧测试记录 · 未发送": "Old test record · not sent",
         // —— 通话列表 / 详情
         "范围": "Scope", "所有通话": "All calls", "未接来电": "Missed calls",
-        "尚无通话记录": "No call history", "没有未接来电": "No missed calls", "秒": "s",
+        "尚无通话记录": "No call history", "没有未接来电": "No missed calls", "打出和接到的电话会显示在这里。": "Calls you make and receive will appear here.", "没接到的来电留言会显示在这里。": "Voicemail from missed calls will appear here.", "秒": "s",
         "状态": "Status", "时间": "Time",
         "通过 SIM 回拨": "Call back via SIM",
         "通话详情": "Call Details",
@@ -192,7 +192,7 @@ enum L10n {
         "取消静音": "Unmute", "经中转": "Via relay", "通话先到中转机再转给所选节点，国内网络更稳": "Calls go through the relay to the chosen node; steadier on China networks", "中转机暂时停了，已直连所选节点，恢复后自动切回": "Relay is down; connected directly to the node. Will switch back automatically", "直连连不上，已自动经中转；一小时后再试直连": "Direct connection failed, so calls go through the relay for now; direct is retried in an hour", "静音": "Mute", "听筒": "Earpiece", "扬声器": "Speaker", "蓝牙": "Bluetooth",
         "停止录音": "Stop recording", "录音": "Record",
         "拒接": "Decline", "挂断": "Hang up", "接听": "Accept",
-        // 照 iOS 原生：键盘默认收起，用这个按钮切换。
+        // 键盘默认收起，用这个按钮切换。
         "键盘": "Keypad", "隐藏键盘": "Hide keypad",
         // —— 通讯录（左滑删除一条）
         // —— 语音留言
@@ -611,11 +611,11 @@ struct SMS: Codable, Identifiable {
     let direction: String
     let status: String
     let created_at: String
-    // / 这条短信属于哪台网关。老服务端 / 老缓存没有这个键时为 nil，一律当作设备 1。
+    /// 这条短信属于哪台网关。老服务端 / 老缓存没有这个键时为 nil，一律当作设备 1。
     let device_id: Int?
-    // / 进回收站的时间（秒）；没删为 nil。同步带回来的已删除短信只用来从列表里拿掉。
+    /// 进回收站的时间（秒）；没删为 nil。同步带回来的已删除短信只用来从列表里拿掉。
     var deleted_at: Double? = nil
-    // / 在定时静音 / 关机时段里收到的（mute / poweroff）；平时为 nil。
+    /// 在定时静音 / 关机时段里收到的（mute / poweroff）；平时为 nil。
     var quiet: String? = nil
 }
 
@@ -648,9 +648,9 @@ struct CallRecord: Codable, Identifiable {
     let state: String
     let source_time: String?
     let created_at: String
-    // / 这条通话事件属于哪台网关。缺省（老服务端 / 老缓存）一律当作设备 1。
+    /// 这条通话事件属于哪台网关。缺省（老服务端 / 老缓存）一律当作设备 1。
     let device_id: Int?
-    // / 在定时静音时段里的来电（mute）；平时为 nil。
+    /// 在定时静音时段里的来电（mute）；平时为 nil。
     var quiet: String? = nil
 }
 
@@ -701,7 +701,7 @@ private enum Credentials {
         if update == errSecItemNotFound { return SecItemAdd(q.merging(attrs) { _, new in new } as CFDictionary, nil) == errSecSuccess }
         return update == errSecSuccess
     }
-    // / 退出登录/会话过期时删掉 Keychain 里的 token。
+    /// 退出登录/会话过期时删掉 Keychain 里的 token。
     static func delete(_ account: String, service: String = apiService) {
         SecItemDelete(query(account, service: service) as CFDictionary)
     }
@@ -733,7 +733,7 @@ private struct MessageTrashReply: Decodable { let deleted: Int; let skipped: Int
 private struct MessageTrashPage: Decodable { let items: [SMS]; let keep_days: Int? }
 private struct CallPage: Decodable { let items: [CallRecord]; let cursor: Int; let more: Bool }
 private struct ContactsPage: Decodable { let items: [ContactRecord] }
-// / POST /v1/auth/login|register 的响应。token 只在这里出现一次，存 Keychain。
+/// POST /v1/auth/login|register 的响应。token 只在这里出现一次，存 Keychain。
 private struct AuthSession: Decodable {
     let token: String
     let email: String
@@ -741,7 +741,7 @@ private struct AuthSession: Decodable {
     let expires_at: Double?
 }
 private struct GatewayStatus: Decodable { let device_connected: Bool; let sms_enabled: Bool
-    // / 设备心跳带来的 SIM MCC（IMSI 前 3 位）；老服务端没有这个字段时为 nil。
+    /// 设备心跳带来的 SIM MCC（IMSI 前 3 位）；老服务端没有这个字段时为 nil。
     let sim_mcc: String? }
 // 常规刷新（Store.refresh()）顺带拉一次录音列表时用；
 // 只解出通知判定需要的字段，服务端返回的其它字段会被忽略。
@@ -761,73 +761,73 @@ struct DeviceInfo: Decodable, Identifiable, Hashable {
     let mcc: String?
     let mnc: String?
     let own: String?
-    // / 网关硬件号（15 位 IMEI）；老服务端 / 读不到时为 nil。
+    /// 网关硬件号（15 位 IMEI）；老服务端 / 读不到时为 nil。
     let imei: String?
     let last_seen: Double?
     let is_default: Bool
-    // / 打电话用哪台网关：`sip_endpoint` = Asterisk 里的 SIP 端点（设备 1 是 1001）；
+    /// 打电话用哪台网关：`sip_endpoint` = Asterisk 里的 SIP 端点（设备 1 是 1001）；
     /// `dial_prefix` = 拨号时在号码前加的那一位（空 = 不加 = 走历史路径）。
     let sip_endpoint: String?
     let dial_prefix: String?
-    // / 语音线路：`route` = 当前线路（us1/us2），`routes` = 可选线路，`sip_host` = 这张卡打电话连哪台服务器。
+    /// 语音线路：`route` = 当前线路（us1/us2），`routes` = 可选线路，`sip_host` = 这张卡打电话连哪台服务器。
     let route: String?
     let routes: [String]?
     let sip_host: String?
-    // / 网关是否已连上选中的线路；nil = 网关脚本太旧，没有上报。
+    /// 网关是否已连上选中的线路；nil = 网关脚本太旧，没有上报。
     let route_ready: Bool?
-    // / 刚因连不上而自动切回时，是连不上的线路（us1/us2）；其余时候为 nil。
+    /// 刚因连不上而自动切回时，是连不上的线路（us1/us2）；其余时候为 nil。
     let route_failed: String?
-    // / 中转：`relay` = 这张卡勾了「经中转」，`relay_available` = 机主在中转程序里登录过（有中转机），
-    // / `relay_name` = 中转机名字（例如「阿里云北京」），
-    // / `relay_down` = 勾了但中转机暂时停了，主控已让板子直连所选节点（恢复后自动切回）。
+    /// 中转：`relay` = 这张卡勾了「经中转」，`relay_available` = 机主在中转程序里登录过（有中转机），
+    /// `relay_name` = 中转机名字（例如「阿里云北京」），
+    /// `relay_down` = 勾了但中转机暂时停了，主控已让板子直连所选节点（恢复后自动切回）。
     let relay: Bool?
     let relay_available: Bool?
     let relay_name: String?
     let relay_down: Bool?
-    // / `relay_fallback` = 没勾中转，但直连连不上，主控临时让它经中转（一小时后再试直连）。
+    /// `relay_fallback` = 没勾中转，但直连连不上，主控临时让它经中转（一小时后再试直连）。
     let relay_fallback: Bool?
-    // / 网关脚本版本；老服务端或没上报时为 nil。
+    /// 网关脚本版本；老服务端或没上报时为 nil。
     let version: String?
-    // / 硬件型号：`model_name` 由服务器给出（如「合宙 Air780EHV」），新品牌不用更新 App。
+    /// 硬件型号：`model_name` 由服务器给出（如「合宙 Air780EHV」），新品牌不用更新 App。
     let model: String?
     let model_name: String?
-    // / 设备当前使用的网络：cellular / wifi / ethernet / usb。
+    /// 设备当前使用的网络：cellular / wifi / ethernet / usb。
     let net: String?
-    // / 一键更新：能否用 App 更新、有没有新版本、设备是否还没取走指令、设备上报的进度。
+    /// 一键更新：能否用 App 更新、有没有新版本、设备是否还没取走指令、设备上报的进度。
     let update_supported: Bool?
     let update_available: Bool?
     let latest_version: String?
     let update_pending: Bool?
-    // / 一键重启：是否已请求、脚本是否够新（旧脚本不显示按钮）。
+    /// 一键重启：是否已请求、脚本是否够新（旧脚本不显示按钮）。
     let reboot_pending: Bool?
     let reboot_supported: Bool?
     let ota_state: String?
-    // / 硬件 SIM（physical）还是 eSIM（esim）。
+    /// 硬件 SIM（physical）还是 eSIM（esim）。
     let sim_type: String?
-    // / 设备硬件支持的网络；PC 桥接所在的系统（windows/macos/linux/synology/fnos）。
+    /// 设备硬件支持的网络；PC 桥接所在的系统（windows/macos/linux/synology/fnos）。
     let net_caps: [String]?
     let bridge_os: String?
-    // / 配置给设备的 WiFi；密码不会返回，只知道有没有设置、设备应用了没有。
+    /// 配置给设备的 WiFi；密码不会返回，只知道有没有设置、设备应用了没有。
     let wifi_ssid: String?
     let wifi_secured: Bool?
     let wifi_pending: Bool?
-    // / 最近一次线路测速（板子 → 当前网络 → 所选服务器）；没测过或服务端太旧为 nil。
+    /// 最近一次线路测速（板子 → 当前网络 → 所选服务器）；没测过或服务端太旧为 nil。
     let route_test: RouteTest?
-    // / 只走 WiFi 的板子（Air8000W）：WiFi 信号（dBm）和设备报告的 4G 用量；别的板子为 nil。
+    /// 只走 WiFi 的板子（Air8000W）：WiFi 信号（dBm）和设备报告的 4G 用量；别的板子为 nil。
     let wifi_rssi: Int?
     let cell_usage: CellUsage?
-    // / 支持上网方式协议 v1（Air8000W 2.1.0 起）：显示新的「上网方式」页。
+    /// 支持上网方式协议 v1（Air8000W 2.1.0 起）：显示新的「上网方式」页。
     let network_api: Bool?
-    // / 诊断日志（2.3.0 起）：脚本是否支持；上传开关到期时间（秒，关着为 nil）。
+    /// 诊断日志（2.3.0 起）：脚本是否支持；上传开关到期时间（秒，关着为 nil）。
     let log_supported: Bool?
     let log_until: Double?
-    // / 定时关机（脚本 2.4.5 起）：板子是否支持；现在是不是按计划关着手机网络、从什么时候起。
+    /// 定时关机（脚本 2.4.5 起）：板子是否支持；现在是不是按计划关着手机网络、从什么时候起。
     let quiet_off_supported: Bool?
     let quiet_fly: Bool?
     let quiet_fly_at: Double?
-    // / 出口网络：板子连主控用的公网 IP 和运营商（主控离线查 ASN）；没记录过为 nil。
+    /// 出口网络：板子连主控用的公网 IP 和运营商（主控离线查 ASN）；没记录过为 nil。
     let egress: Egress?
-    // / 这张 SIM 是否真能通话：心跳通，并且已注册到选中的线路。只有短信能力或脚本太旧时只看心跳。
+    /// 这张 SIM 是否真能通话：心跳通，并且已注册到选中的线路。只有短信能力或脚本太旧时只看心跳。
     var connected: Bool { online && route_ready != false }
 }
 private struct DevicesPage: Decodable { let items: [DeviceInfo] }
@@ -1492,7 +1492,7 @@ struct QuietStatus: Decodable {
     let fly: Bool?
     let fly_at: Double?
     let poweroff_supported: Bool?
-    // / 现在能不能选「关机」：走 4G 的卡、脚本太旧的板子不行，poweroff_block 是原因。
+    /// 现在能不能选「关机」：走 4G 的卡、脚本太旧的板子不行，poweroff_block 是原因。
     let poweroff_allowed: Bool?
     let poweroff_block: String?
 }
@@ -1654,7 +1654,7 @@ struct DeviceQuietView: View {
     @State private var message: String?
     @State private var failed = false
 
-    /// 能不能选「关机」：服务器说了算（走 4G 的卡不行，用户定 2026-11-30）；还没读到时按设备清单粗判。
+    /// 能不能选「关机」：服务器说了算（走 4G 的卡不行）；还没读到时按设备清单粗判。
     private static let utc = TimeZone(identifier: "UTC")!
     private var poweroffAllowed: Bool {
         if let allowed = status?.poweroff_allowed { return allowed }
@@ -2155,7 +2155,7 @@ private final class NotificationPresenter: NSObject, UNUserNotificationCenterDel
     }
 }
 
-// / 服务器回给 App 的配置视图：这里只给掩码。完整 Token 只在用户点「复制」时单独请求。
+/// 服务器回给 App 的配置视图：这里只给掩码。完整 Token 只在用户点「复制」时单独请求。
 struct TelegramConfig: Codable {
     var enabled: Bool
     var chat_id: String
@@ -2223,7 +2223,7 @@ struct Preferences: Codable {
     var transcribe_language_used = ""
 
     /// 提交给 worker 的「实际识别语言」。
-    // / whisper 本身就能按**语音本身**自动识别（中英夹杂也支持），
+    /// whisper 本身就能按**语音本身**自动识别（中英夹杂也支持），
     /// 不该被强制成 zh/en，更不该跟 App 界面语言挂钩（界面语言只是操作用的）。
     /// 所以：选「自动识别」→ 回空串（worker 会传 `-l auto` 让它自己判断）；选 中文/English 才强制。
     var resolvedTranscribeLanguage: String {
@@ -2233,7 +2233,7 @@ struct Preferences: Codable {
 
 @MainActor final class Store: ObservableObject {
     static let shared = Store()
-    // / 默认服务地址来自统一配置；老安装存的 legacyHost 在 init 里自动迁移。
+    /// 默认服务地址来自统一配置；老安装存的 legacyHost 在 init 里自动迁移。
     @Published var address = UserDefaults.standard.string(forKey:"serverAddress") ?? ("https://" + SiteConfig.serverHost)
     /// 「记住密码」：开启后邮箱和密码存 Keychain，下次打开自动填充并静默重登。
     @Published var rememberPassword = UserDefaults.standard.object(forKey:"rememberPassword") as? Bool ?? true {
@@ -2241,13 +2241,13 @@ struct Preferences: Codable {
     }
     /// 每次启动只自动登录一次，密码被改过时不会反复重试。
     private var autoLoginTried = false
-    // / 已申请注销时的计划删除时间；nil = 没有申请。
+    /// 已申请注销时的计划删除时间；nil = 没有申请。
     @Published var deletionPurgeAt: Date? = {
         let saved = UserDefaults.standard.double(forKey: "deletionPurgeAt")
         return saved > 0 ? Date(timeIntervalSince1970: saved) : nil
     }()
     @Published var token = ""
-    // / 当前登录邮箱；旧访问密钥登录时为空，界面显示「旧访问密钥」。
+    /// 当前登录邮箱；旧访问密钥登录时为空，界面显示「旧访问密钥」。
     @Published var email = UserDefaults.standard.string(forKey:"loginEmail") ?? ""
     /// 账户角色：admin 才显示「管理」页（服务器同样只对管理员开放 /v1/admin/*）。
     @Published var role = UserDefaults.standard.string(forKey:"accountRole") ?? "user"
@@ -2256,7 +2256,7 @@ struct Preferences: Codable {
     @Published var transfers = TransfersPage()
     @Published var deviceOnline = false
     @Published var smsEnabled = false
-    // / 网关那张 SIM 卡的 MCC；拨号不带 + 时用它查国家码。
+    /// 网关那张 SIM 卡的 MCC；拨号不带 + 时用它查国家码。
     @Published var simMCC: String?
     @Published var draftNumber = ""
     @Published var draftBody = ""
@@ -2277,9 +2277,9 @@ struct Preferences: Codable {
     private var seededTranscripts = false
     private var seededCalls = false
     private var languagePushed = false
-    // / 已经上传成功的推送 token（同一个 token 只传一次）。
+    /// 已经上传成功的推送 token（同一个 token 只传一次）。
     private var pushUploaded = ""
-    // / 已经上传成功的 VoIP 推送 token（与普通通知 token 分开记）。
+    /// 已经上传成功的 VoIP 推送 token（与普通通知 token 分开记）。
     private var voipUploaded = ""
     /// 只有第一次需要向系统申请推送 token（重复调用没有意义，还白耗资源）。
     private var pushRequested = false
@@ -2320,13 +2320,13 @@ struct Preferences: Codable {
         }
     }
     @Published var notice = ""
-    // / 登录/注册页自己的错误提示（和主界面的 notice 分开，免得登录页一打开就显示「尚未连接服务端」）。
+    /// 登录/注册页自己的错误提示（和主界面的 notice 分开，免得登录页一打开就显示「尚未连接服务端」）。
     @Published var authNotice = ""
     static let heartbeatGrace: TimeInterval = 5
     private var lastReachableAt: Date?
     /// 这一串连续失败从什么时候开始；成功一次就清掉。
     /// 断线只看「连续失败了多久」，不看「上次成功是多久以前」：App 从后台回来时上次成功可能是几小时前，
-    /// 网络还没恢复的第一个请求失败了也不能立刻显示「没连上 / 不在线」（以前每次打开都会先闪一下）。
+    /// 网络还没恢复的第一个请求失败了也不能立刻显示「没连上 / 不在线」。
     private var failingSince: Date?
     @Published private(set) var linkDown = false
 
@@ -2468,8 +2468,7 @@ struct Preferences: Codable {
     var currentDeviceId: Int { currentDeviceInfo?.id ?? 1 }
     var voiceDeviceInfo: DeviceInfo? {
         let voice = devices.filter { ($0.capabilities ?? []).contains("voice") }
-        // 选哪张卡就用哪张卡（2026-11-17 用户决定）：选中的卡离线也不自动换卡，打不通由通话结果提示。
-        // 以前离线时会跳到另一张在线卡，拨号页标题却仍写选中的那张 → 「写着一台、实际走另一台」。
+        // 选哪张卡就用哪张卡：选中的卡离线也不自动换卡，打不通由通话结果提示。
         if let selected = voice.first(where: { $0.id == activeDevice }) { return selected }
         // 没选具体某张（「全部 SIM」）时，才挑一张能用的。拨号页标题也用这里的结果，保证一致。
         return voice.first(where: { $0.connected })
@@ -2478,14 +2477,14 @@ struct Preferences: Codable {
     }
     var smsDeviceInfo: DeviceInfo? {
         let sms = devices.filter { ($0.capabilities ?? []).contains("sms") }
-        // 选哪张卡就用哪张卡（2026-11-17 用户决定）：选中的卡离线也不自动换卡，
+        // 选哪张卡就用哪张卡：选中的卡离线也不自动换卡，
         // 服务器会把这 10 分钟内排队；换卡会让收件人看到另一个号码。
         if let selected = sms.first(where: { $0.id == activeDevice }) { return selected }
         return sms.first(where: { $0.online }) ?? sms.first
     }
     var selectedDeviceInfo: DeviceInfo? { currentDeviceInfo }
 
-    // / 按设备过滤（nil = 全部网关）。与 selectedDevice（发送/拨号/设置用的“当前网关”）分开：
+    /// 按设备过滤（nil = 全部网关）。与 selectedDevice（发送/拨号/设置用的“当前网关”）分开：
     /// 列表页顶部的筛选只影响显示。
     func messages(device: Int?) -> [SMS] { device == nil ? messages : messages.filter { ($0.device_id ?? 1) == device } }
     func calls(device: Int?) -> [CallRecord] { device == nil ? calls : calls.filter { ($0.device_id ?? 1) == device } }
@@ -2527,13 +2526,13 @@ struct Preferences: Codable {
         lastDevicesCheck = Date()
         await reloadDevices()
     }
-    // / 删除一段短信会话（左滑删除）：进回收站。
+    /// 删除一段短信会话（左滑删除）：进回收站。
     func deleteConversation(number: String, device: Int?) async -> String? {
         await trashMessages(conversations: [(number, device)])
     }
 
-    // / 删除短信（多选）：进回收站，30 天内可恢复。ids = 选中的几条；conversations = 选中的几段会话。
-    // / 正在排队 / 发送的短信服务器会跳过，本机也留着。
+    /// 删除短信（多选）：进回收站，30 天内可恢复。ids = 选中的几条；conversations = 选中的几段会话。
+    /// 正在排队 / 发送的短信服务器会跳过，本机也留着。
     func trashMessages(ids: [String] = [], conversations: [(number: String, device: Int?)] = []) async -> String? {
         guard connected, !busy else { return L("尚未连接服务端") }
         var payload: [String: Any] = [:]
@@ -2575,7 +2574,7 @@ struct Preferences: Codable {
         } catch { return L("删除失败，请重试") }
     }
 
-    // / 分批：服务器一次最多 maxCount 条，nginx 和主控一个请求体最多 16 KB（按 12 KB 切，留余量）。
+    /// 分批：服务器一次最多 maxCount 条，nginx 和主控一个请求体最多 16 KB（按 12 KB 切，留余量）。
     static func batches<T>(_ items: [T], maxCount: Int, maxBytes: Int = 12_000, size: (T) -> Int) -> [[T]] {
         var result: [[T]] = [], current: [T] = [], bytes = 0
         for item in items {
@@ -2589,14 +2588,14 @@ struct Preferences: Codable {
         return result
     }
 
-    // / 短信回收站：删除时间新的在前。失败返回 nil。
+    /// 短信回收站：删除时间新的在前。失败返回 nil。
     func loadMessageTrash() async -> [SMS]? {
         guard connected else { return nil }
         let page: MessageTrashPage? = try? await request("messages/trash")
         return page?.items
     }
 
-    // / 从回收站恢复：服务器改回来后，同步会把它们放回列表。
+    /// 从回收站恢复：服务器改回来后，同步会把它们放回列表。
     func restoreMessages(ids: [String]) async -> String? {
         guard connected else { return L("尚未连接服务端") }
         guard !ids.isEmpty else { return nil }
@@ -2611,7 +2610,7 @@ struct Preferences: Codable {
         } catch { return L("操作失败，请重试") }
     }
 
-    // / 永久删除回收站里的短信；all = 清空回收站。
+    /// 永久删除回收站里的短信；all = 清空回收站。
     func purgeMessages(ids: [String], all: Bool = false) async -> String? {
         guard connected else { return L("尚未连接服务端") }
         guard all || !ids.isEmpty else { return nil }
@@ -2626,7 +2625,7 @@ struct Preferences: Codable {
             return nil
         } catch { return L("删除失败，请重试") }
     }
-    // / 删除一条服务端通话记录；本机历史由 VoiceEngine 另行删除。
+    /// 删除一条服务端通话记录；本机历史由 VoiceEngine 另行删除。
     func deleteCall(serverID: String?) async -> String? {
         guard connected, !busy else { return L("尚未连接服务端") }
         guard let serverID else { return nil }
@@ -2877,7 +2876,7 @@ struct Preferences: Codable {
         return L("操作失败，请重试")
     }
 
-    // / 配置设备 WiFi。password 为 nil 表示不修改原密码。
+    /// 配置设备 WiFi。password 为 nil 表示不修改原密码。
     func saveDeviceWiFi(id: Int, ssid: String, password: String?) async {
         guard connected, !busy else { return }
         busy = true
@@ -2894,13 +2893,13 @@ struct Preferences: Codable {
         } catch { notice = L("WiFi 保存失败，请重试") }
     }
 
-    // / 上网方式（协议 v1）：读当前状态、命令进度、扫描结果。失败返回 nil。
+    /// 上网方式（协议 v1）：读当前状态、命令进度、扫描结果。失败返回 nil。
     func loadNetwork(id: Int) async -> NetworkInfo? {
         guard connected else { return nil }
         return try? await request("devices/\(id)/network")
     }
 
-    // / 诊断日志（2.3.0 起）：新的在前，before 翻页，warningsOnly 只看警告和错误。失败返回 nil。
+    /// 诊断日志（2.3.0 起）：新的在前，before 翻页，warningsOnly 只看警告和错误。失败返回 nil。
     func loadDeviceLogs(id: Int, before: Int? = nil, warningsOnly: Bool = false) async -> DeviceLogPage? {
         guard connected else { return nil }
         var query: [String] = []
@@ -2910,8 +2909,8 @@ struct Preferences: Codable {
         return try? await request(path)
     }
 
-    // / 诊断日志操作：suffix ""（开关，body {minutes}）、"now"（立即上传）、"clear"（删除已上传的）。
-    // / 成功返回 nil，失败返回给用户看的原因。
+    /// 诊断日志操作：suffix ""（开关，body {minutes}）、"now"（立即上传）、"clear"（删除已上传的）。
+    /// 成功返回 nil，失败返回给用户看的原因。
     func deviceLogAction(id: Int, suffix: String = "", body: [String: Any] = [:]) async -> String? {
         guard connected else { return L("没有连上服务器") }
         do {
@@ -2928,13 +2927,13 @@ struct Preferences: Codable {
         }
     }
 
-    // / 定时静音 / 关机：读这台 SIM 的设置和现在的状态。
+    /// 定时静音 / 关机：读这台 SIM 的设置和现在的状态。
     func loadQuiet(id: Int) async -> QuietStatus? {
         guard connected else { return nil }
         return try? await request("devices/\(id)/quiet")
     }
 
-    // / 改定时静音 / 关机（只传要改的项；{"skip_current": true} = 提前结束这一次）。返回新状态或给用户看的错误。
+    /// 改定时静音 / 关机（只传要改的项；{"skip_current": true} = 提前结束这一次）。返回新状态或给用户看的错误。
     func saveQuiet(id: Int, body: [String: Any]) async -> (QuietStatus?, String?) {
         guard connected else { return (nil, L("没有连上服务器")) }
         do {
@@ -2949,8 +2948,8 @@ struct Preferences: Codable {
         }
     }
 
-    // / 「跟随手机时区」：手机时区变了（出国、回国）就把勾了跟随的每台 SIM 的时区改成手机现在的。
-    // / App 回到前台时调用；同一个时区成功同步过一次就不再重复请求。
+    /// 「跟随手机时区」：手机时区变了（出国、回国）就把勾了跟随的每台 SIM 的时区改成手机现在的。
+    /// App 回到前台时调用；同一个时区成功同步过一次就不再重复请求。
     func syncQuietTimeZone() async {
         guard connected, !devices.isEmpty else { return }
         let zone = TimeZone.current.identifier
@@ -2967,8 +2966,8 @@ struct Preferences: Codable {
         if allDone { UserDefaults.standard.set(signature, forKey: key) }
     }
 
-    // / 上网方式命令：suffix 为 ""（主用线路 / 4G / Wi‑Fi）、"sim"（卡的单独设置）、"scan"、"precheck"。
-    // / 成功返回 nil，失败返回给用户看的原因。
+    /// 上网方式命令：suffix 为 ""（主用线路 / 4G / Wi‑Fi）、"sim"（卡的单独设置）、"scan"、"precheck"。
+    /// 成功返回 nil，失败返回给用户看的原因。
     func networkAction(id: Int, suffix: String, body: [String: Any]) async -> String? {
         guard connected else { return L("没有连上服务器") }
         do {
@@ -2984,7 +2983,7 @@ struct Preferences: Codable {
         }
     }
 
-    // / 一键更新设备脚本。服务器记下请求后敲门，设备再自己下载安装。
+    /// 一键更新设备脚本。服务器记下请求后敲门，设备再自己下载安装。
     func requestDeviceUpdate(id: Int) async {
         guard connected, !busy else { return }
         busy = true
@@ -3000,7 +2999,7 @@ struct Preferences: Codable {
         } catch { notice = L("更新失败，请重试") }
     }
 
-    // / 一键重启设备。服务器记下请求后敲门；设备忙时等空闲再重启。
+    /// 一键重启设备。服务器记下请求后敲门；设备忙时等空闲再重启。
     func rebootDevice(id: Int) async {
         guard connected, !busy else { return }
         busy = true
@@ -3016,7 +3015,7 @@ struct Preferences: Codable {
         } catch { notice = L("重启请求发送失败，请重试") }
     }
 
-    // / 更新期间每 5 秒刷新一次设备状态，让进度能显示出来（最多 10 分钟）。
+    /// 更新期间每 5 秒刷新一次设备状态，让进度能显示出来（最多 10 分钟）。
     private func watchDeviceUpdate(id: Int) {
         Task { [weak self] in
             var applied = false
@@ -3044,7 +3043,7 @@ struct Preferences: Codable {
         }
     }
 
-    // / 重启后每 2 秒刷新一次，直到设备重新上线（最多 5 分钟）；期间设置页显示「正在重启」。
+    /// 重启后每 2 秒刷新一次，直到设备重新上线（最多 5 分钟）；期间设置页显示「正在重启」。
     private func watchDeviceReboot(id: Int) {
         let started = Date()
         rebootStarted[id] = started
@@ -3065,7 +3064,7 @@ struct Preferences: Codable {
         }
     }
 
-    // / 选这张 SIM 走哪台语音 VPS；网关从心跳收到后，空闲时切换 SIP。
+    /// 选这张 SIM 走哪台语音 VPS；网关从心跳收到后，空闲时切换 SIP。
     func setVoiceRoute(id: Int, route: String, relay: Bool? = nil) async {
         guard connected, !busy else { return }
         busy = true
@@ -3083,7 +3082,7 @@ struct Preferences: Codable {
         } catch { notice = L("切换线路失败，请重试") }
     }
 
-    // / 手动测速：让服务器通知板子测 10 秒，每 2 秒刷新，等这次的结果到（最多 60 秒）。
+    /// 手动测速：让服务器通知板子测 10 秒，每 2 秒刷新，等这次的结果到（最多 60 秒）。
     func requestRouteTest(id: Int) async {
         guard connected, routeTestManual[id] == nil else { return }
         let started = Date()
@@ -3112,8 +3111,8 @@ struct Preferences: Codable {
         routeTestFailed.insert(id)
     }
 
-    // / 切换后每 2 秒刷新设备状态，直到网关报告已连上、并且新线路的测速结果也到了
-    // / （最多 5 分钟，服务器 3 分钟连不上会切回）。板子连上后约 10 秒出测速结果。
+    /// 切换后每 2 秒刷新设备状态，直到网关报告已连上、并且新线路的测速结果也到了
+    /// （最多 5 分钟，服务器 3 分钟连不上会切回）。板子连上后约 10 秒出测速结果。
     private func watchVoiceRoute(id: Int) {
         let started = Date()
         routeSwitchStarted[id] = started
@@ -3176,7 +3175,7 @@ struct Preferences: Codable {
         }
     }
 
-    // / 读取/保存本账号的 Bot Token 与 Chat ID。
+    /// 读取/保存本账号的 Bot Token 与 Chat ID。
     /// 保存后服务器回读确认；Bot Token 只提交不回显（留空 = 保留服务器上的原值）。
     func loadTelegram() async -> TelegramConfig? {
         try? await request("telegram")
@@ -3224,7 +3223,7 @@ struct Preferences: Codable {
     func request<T: Decodable>(_ path: String, data: Data? = nil) async throws -> T {
         try JSONDecoder().decode(T.self, from: await requestData(path, data: data))
     }
-    // / 和 requestData 一样，但不把 4xx 当异常：上网方式页要显示主控给的原因（比如「关闭 4G 会失联」）。
+    /// 和 requestData 一样，但不把 4xx 当异常：上网方式页要显示主控给的原因（比如「关闭 4G 会失联」）。
     func requestRaw(_ path: String, data: Data? = nil) async throws -> (Int, Data) {
         guard let base = URL(string: address), let host = base.host,
               base.user == nil, base.password == nil,
@@ -3275,6 +3274,10 @@ struct Preferences: Codable {
     /// 会话失效：清 Keychain 与内存 token（登录页由根视图根据 token 是否为空自动显示）。
     private func expireSession() {
         guard !token.isEmpty else { return }
+        #if targetEnvironment(simulator)
+        // 离线演示：假 token 被服务器拒绝时不退出登录。
+        if ProcessInfo.processInfo.environment["SIMVOICE_DEMO_OFFLINE"] == "1" { return }
+        #endif
         // 等待期已满、服务器已删除账户时，本机的数据也一起清掉。
         if let purgeAt = deletionPurgeAt, purgeAt <= Date() {
             wipeLocalAccount()
@@ -3392,7 +3395,7 @@ struct Preferences: Codable {
         return (try? JSONDecoder().decode(ErrorBody.self, from: body))?.error
     }
 
-    // / 已登录账号自己改密码；成功返回 nil，失败返回可直接显示的原因。
+    /// 已登录账号自己改密码；成功返回 nil，失败返回可直接显示的原因。
     /// 服务端会踢掉其它会话、保留当前这一个（见 auth.change_password 的 keep_token）。
     /// 服务端同时轮换了 SIP 凭据、删掉了全部推送 token（revoke_user_access），
     /// 所以成功后本机必须立刻放下旧通话身份、重新领凭据并重新登记两类推送（同登录路径的做法）。
@@ -3528,7 +3531,7 @@ struct Preferences: Codable {
         notice = L("账户已删除")
     }
 
-    // / 把系统推送 token 登记到服务器（同一 token 只传一次；失败下轮再试）。
+    /// 把系统推送 token 登记到服务器（同一 token 只传一次；失败下轮再试）。
     func uploadPushToken() async {
         guard !token.isEmpty else { return }
         let deviceToken = PushRegistrar.shared.token
@@ -3543,7 +3546,7 @@ struct Preferences: Codable {
         }
     }
 
-    // / 把 VoIP 推送 token 登记到服务器（kind=voip）。
+    /// 把 VoIP 推送 token 登记到服务器（kind=voip）。
     /// 它是 PushKit 单独给的，和通知 token 不是一个值；没有它服务器就唤醒不了被挂起的 App。
     func uploadVoipToken() async {
         guard !token.isEmpty else { return }
@@ -3734,8 +3737,8 @@ struct Preferences: Codable {
         if settings.answer_delay != clamped { settings.answer_delay = clamped }
     }
 
-    // / 清掉本机保存的会话 token（＝退出登录）。
-    // / 退出后保留服务器地址，方便下次登录；根视图会自动盖上登录页。
+    /// 清掉本机保存的会话 token（＝退出登录）。
+    /// 退出后保留服务器地址，方便下次登录；根视图会自动盖上登录页。
     /// 同时通知服务端吊销这个会话（失败不影响本机退出，密码重置也会吊销全部会话）。
     func logout() {
         setDeletionPurgeAt(nil)
@@ -3846,7 +3849,7 @@ struct Preferences: Codable {
     // 系统回调（设备 token）必须经 AppDelegate 拿到。
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = Store.shared
-    // 通话引擎改成单例：App 被 VoIP 推送在后台唤醒时，根视图可能还没建起来，
+    // 通话引擎是单例：App 被 VoIP 推送在后台唤醒时，根视图可能还没建起来，
     // 推送处理必须能直接拿到同一个引擎（否则会拿到一个没接上 CallKit 的新实例）。
     @ObservedObject private var voice = VoiceEngine.shared
     // App 级观察：切换语言时整个视图树重绘（立即生效，不用重启）。
@@ -3892,7 +3895,7 @@ struct Preferences: Codable {
 
     var body: some Scene {
         WindowGroup {
-            // 未登录时直接把登录页当根视图（不再用 fullScreenCover 盖上去）：
+            // 未登录时直接把登录页当根视图：
             // 少一次模态动画、也少构建 5 个 tab，打开更快，还不会和设置面板抢同一个展示位。
             Group {
                 if store.token.isEmpty {
@@ -3990,7 +3993,7 @@ func listStamp(_ date: Date?) -> String {
         : date.formatted(date: .numeric, time: .omitted)
 }
 
-// / `+19055550104` 这种一串数字很难读，按北美习惯排成 `+1 (905) 555-0104`。
+/// `+19055550104` 这种一串数字很难读，按北美习惯排成 `+1 (905) 555-0104`。
 /// 只认「+1 开头且共 11 位」这一种情况（NANP）；其它地区（如 +86）没有统一格式，
 /// 以及「未上报」这类非号码文本，一律**原样返回** —— 绝不为了好看把号码改错。
 func prettyPhone(_ raw: String) -> String {
@@ -4108,7 +4111,7 @@ struct MessagesView: View {
     @State private var picked = Set<String>()
     @State private var confirmBulk = false
     @State private var showTrash = false
-    // / Duo 内屏横屏约 950pt 宽，固定 280 会把「Google Voice 7909」挤成三行。
+    /// Duo 内屏横屏约 950pt 宽，固定 280 会把「Google Voice 7909」挤成三行。
     /// 现在按窗口宽度取 45%，并夹在 300~440 之间：横屏约 430、竖屏约 300、iPad 最多 440。
     @State private var containerWidth: CGFloat = 0
     private var sidebarIdealWidth: CGFloat {
@@ -4118,7 +4121,7 @@ struct MessagesView: View {
     private var online: Bool { !store.linkDown && store.deviceOnline }
     private var numbers: [String] {
         var seen = Set<String>()
-        // 不再用本页自己的 @State：直接用全局那一个选择（store.activeDevice）。
+        // 直接用全局那一个选择（store.activeDevice）。
         return store.messages(device: store.activeDevice).compactMap { seen.insert($0.number).inserted ? $0.number : nil }
     }
     var body: some View {
@@ -4268,11 +4271,8 @@ struct MessagesView: View {
                 .font(.footnote).foregroundStyle(.secondary)
         }
         if store.messages(device: store.activeDevice).isEmpty {
-            VStack(spacing: 12) {
-                Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 34, weight: .light)).foregroundStyle(Color("AccentColor"))
-                Text(lang.t("你的短信，随时相连")).font(.headline)
-                Text(lang.t("连接服务后，这里会显示 SimVoice SIM 收到的短信。")).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            }.frame(maxWidth: .infinity).padding(.vertical, 26)
+            EmptyState(icon: "bubble.left.and.bubble.right", title: lang.t("你的短信，随时相连"),
+                       detail: lang.t("连接服务后，这里会显示 SimVoice SIM 收到的短信。"))
         }
         ForEach(numbers, id: \.self) { number in
             if editing {
@@ -4458,7 +4458,7 @@ struct ConversationView: View {
     @Environment(\.horizontalSizeClass) private var hSize
     @ObservedObject private var lang = LanguageManager.shared
     let number: String
-    // / 跟着会话列表页的筛选走：nil = 全部网关。
+    /// 跟着会话列表页的筛选走：nil = 全部网关。
     let deviceFilter: Int?
     @State private var draft = ""
     // 多选删除单条短信（进回收站）：长按气泡「删除」删一条，「选择」进多选。
@@ -4623,10 +4623,10 @@ struct ConversationView: View {
     }
 }
 // /
-/// 新短信页的布局对照原生短信（IMG_1174）：
+/// 新短信页的布局对照原生短信：
 /// ①导航栏**居中标题 + 右侧浅灰圆形 ✕**（关闭）；②下面是**一条胶囊输入条**（里面是灰色占位「To:」，
 /// 右端一个「+」圆从通讯录选人）；③中间大片空白；④**底部一条胶囊输入条**（写正文处）+ 右侧发送箭头。
-/// 所以这一版：收件人/发件人都做成胶囊条（发件人是本 App 必需、原生没有的那一项，做小一号放第二条），
+/// 收件人/发件人都做成胶囊条（发件人是本 App 必需、原生没有的那一项，做小一号放第二条），
 /// 正文改到底部的胶囊输入条（会随内容长高，和会话页那条一模一样），送出去的回车键换成右上角的 ✕。
 struct ComposeView: View {
     @EnvironmentObject var store: Store
@@ -4673,7 +4673,7 @@ struct ComposeView: View {
     }
     /// 打开就聚焦收件人（原生也是这样，键盘立刻出来）。
     @FocusState private var focusRecipient: Bool
-    // / 只列有**短信能力**的网关；
+    /// 只列有**短信能力**的网关；
     /// 选中的直接写回 store.selectedDevice → sendDraft() 提交时带的就是它的 device_id（与设置/拨号页同一个值）。
     private var senderChoices: [DeviceInfo] {
         let sms = store.devices.filter { ($0.capabilities ?? []).contains("sms") }
@@ -4840,14 +4840,10 @@ struct ContactsView: View {
         NavigationStack {
             List {
                 if store.contacts.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "person.crop.circle.badge.plus").font(.system(size: 34, weight: .light)).foregroundStyle(Color("AccentColor"))
-                        Text(lang.t("还没有联系人")).font(.headline)
-                        Text(lang.t("点右上角「+」把号码存成联系人，或先收发一条短信。")).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    }.frame(maxWidth: .infinity).padding(.vertical, 26)
+                    EmptyState(icon: "person.crop.circle.badge.plus", title: lang.t("还没有联系人"),
+                               detail: lang.t("点右上角「+」把号码存成联系人，或先收发一条短信。"))
                 }
                 if !store.contacts.isEmpty {
-                    // 只有通讯录一种内容了，标题「我的通讯录」是废话，去掉。
                     Section {
                         ForEach(store.contacts) { item in
                             Button { editTarget = ContactEdit(id: item.number, number: item.number, name: item.name) } label: {
@@ -4961,7 +4957,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     // 这一段已随「邮箱 + 密码登录」移除：服务器地址和登录都在登录页里填。
     // 添加新网关（拿一次性 token）与重命名当前网关。
-    // 用 IMEI + 该设备上的手机号认领，不再走「生成 token 填 config.lua」。
+    // 用 IMEI + 该设备上的手机号认领。
     @State private var showAddSIM = false
     @State private var showRename = false
     // 设备管理：移除（两种方式）、转让、收到的转让。
@@ -4970,7 +4966,7 @@ struct SettingsView: View {
     @State private var transferTarget: DeviceInfo?
     @State private var transferEmail = ""
     @State private var deviceActionError: String?
-    // / 自己改密码的小弹窗（邮箱登录的账号才有；旧访问密钥登录时隐藏）。
+    /// 自己改密码的小弹窗（邮箱登录的账号才有；旧访问密钥登录时隐藏）。
     @State private var showChangePassword = false
     @State private var showLogoutConfirm = false
     @State private var showPrivacy = false
@@ -5007,7 +5003,7 @@ struct SettingsView: View {
         nil
         #endif
     }
-    // / 「设备在线 / 接口已连接 · 设备离线」这两句只是轮询刷出来的例行状态，
+    /// 「设备在线 / 接口已连接 · 设备离线」这两句只是轮询刷出来的例行状态，
     /// 上面那条链路（SIM ⇄ 服务器 ⇄ 本机 App）和「APP⇄服务器」已经表达过了，不必再占一行字。
     /// 其它提示（连接失败、已保存、测试通知、发送未确认…）照常显示，别把它们也吞掉。
     private var visibleNotice: String {
@@ -5042,7 +5038,7 @@ struct SettingsView: View {
                     .font(.footnote.weight(.medium)).foregroundStyle(Color.orange)
             }
         } else if !store.linkDown, device?.online == true {
-            // 通话线路没注册时界面其余部分和离线完全一样，提示也统一，不再出现两种说法。
+            // 通话线路没注册时界面其余部分和离线完全一样，提示也统一。
             statusLabel(lang.t("离线"), color: .red, icon: "xmark.circle.fill")
         } else {
             statusLabel(lang.t("离线"), color: .red, icon: "xmark.circle.fill")
@@ -5090,7 +5086,7 @@ struct SettingsView: View {
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 
-    // / 链路里的一个节点：通=绿、不通=红。
+    /// 链路里的一个节点：通=绿、不通=红。
     private func linkNode(icon: String, text: String, ok: Bool) -> some View {
         VStack(spacing: 3) {
             Image(systemName: icon).font(.system(size: 15)).foregroundStyle(ok ? Color.green : Color.red)
@@ -5107,7 +5103,7 @@ struct SettingsView: View {
     }
 
     /// 切换网关：短信/通话列表的过滤对象跟着换，并重读这台网关的接听设置。
-    // / 同时**立刻**把拨号参数推给通话模块（不再只依赖根视图的 1 秒轮询，
+    /// 同时**立刻**把拨号参数推给通话模块（不再只依赖根视图的 1 秒轮询，
     /// 否则「切完马上拨号」可能仍用上一台 SIM 的参数）。
     private func selectGateway(_ id: Int) {
         store.activeDevice = id
@@ -5180,7 +5176,7 @@ struct SettingsView: View {
                     HStack(spacing: 12) {
                         if !store.email.isEmpty {
                             // 列表同一行里放两个按钮必须用 borderless，否则整行是一个点击区，
-                            // 点哪里都会两个动作一起触发（以前「退出登录」点了没反应就是这个原因）。
+                            // 点哪里都会两个动作一起触发。
                             Button(lang.t("修改密码")) { showChangePassword = true }
                                 .buttonStyle(.borderless)
                                 .disabled(store.busy)
@@ -5204,7 +5200,6 @@ struct SettingsView: View {
                         }
                         Button(lang.t("取消"), role: .cancel) {}
                     }
-                    // 例行状态（「设备在线」）不再显示，见 visibleNotice 的注释。
                     if !visibleNotice.isEmpty { Text(visibleNotice).font(.footnote) }
                 }
                 Section {
@@ -5793,7 +5788,7 @@ struct LoginView: View {
     }
 }
 
-// / 自己改密码：旧密码 + 新密码 + 确认。
+/// 自己改密码：旧密码 + 新密码 + 确认。
 /// 成功后服务端会踢掉该账号的其它会话，只保留本机这一个（见 auth.change_password）。
 struct ChangePasswordView: View {
     @EnvironmentObject private var store: Store
@@ -6241,7 +6236,7 @@ struct DeleteAccountView: View {
 
 
 // App 里用到的第三方组件的许可声明。WebRTC 是 BSD-3-Clause：以二进制分发时必须在文档或其他材料里附上版权声明和条款，
-// 所以放在「设置 → 关于 → 开源许可」（上架要求，2026-11-17 补）。条款原文不翻译。
+// 所以放在「设置 → 关于 → 开源许可」（上架要求）。条款原文不翻译。
 struct OpenSourceLicensesView: View {
     private static let webrtc = """
     Copyright (c) 2011, The WebRTC project authors. All rights reserved.
@@ -6407,7 +6402,7 @@ final class IMEIScannerController: UIViewController, AVCaptureMetadataOutputObje
     }
 }
 
-// 添加设备向导（照萤石云的流程）：
+// 添加设备向导：
 //   ① 选型号：Air780 系列只有 4G；Air8000W 支持 Wi‑Fi。
 //   ② 扫设备标签上的 IMEI（也可手动输入），识别出是哪块板子。
 //   ③ 4G 板：验证码（IMEI 后 4 位，扫码自动填）→ 添加。

@@ -14,7 +14,7 @@ struct IceSettings: Codable, Equatable {
 
     var servers: [RTCIceServer] {
         // 不加没验证过的公共 STUN：不响应时收集会拖很久（网页版踩过）。
-        // 只用服务器下发的（US1 自己的 STUN/TURN）；以前这里还追加了 Google STUN，国内不通会白等。
+        // 只用服务器下发的（US1 自己的 STUN/TURN）；国内连不上 Google STUN，加了会白等。
         var list: [RTCIceServer] = stun.isEmpty ? [] : [RTCIceServer(urlStrings: stun)]
         if let urls = turnURLs, !urls.isEmpty, let user = turnUsername, let pass = turnCredential {
             list.append(RTCIceServer(urlStrings: urls, username: user, credential: pass))
@@ -38,7 +38,7 @@ final class CallMedia: NSObject, RTCPeerConnectionDelegate {
         let config = RTCAudioSessionConfiguration.webRTC()
         config.category = AVAudioSession.Category.playAndRecord.rawValue
         config.mode = AVAudioSession.Mode.voiceChat.rawValue
-        config.categoryOptions = [.allowBluetooth]
+        config.categoryOptions = [.allowBluetoothHFP]
         RTCAudioSessionConfiguration.setWebRTC(config)
         let session = RTCAudioSession.sharedInstance()
         session.useManualAudio = true
@@ -64,7 +64,7 @@ final class CallMedia: NSObject, RTCPeerConnectionDelegate {
         let rtc = RTCAudioSession.sharedInstance()
         rtc.lockForConfiguration()
         do {
-            try rtc.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth])
+            try rtc.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP])
             try rtc.setActive(true)
         } catch {}
         rtc.unlockForConfiguration()
@@ -161,12 +161,8 @@ final class CallMedia: NSObject, RTCPeerConnectionDelegate {
     private func gatheredSDP() async -> String {
         if pc.iceGatheringState != .complete {
             await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-                var resumed = false
-                let lock = NSLock()
-                let finish = {
-                    lock.lock(); defer { lock.unlock() }
-                    if !resumed { resumed = true; c.resume() }
-                }
+                let once = GatherOnce(c)
+                let finish: @Sendable () -> Void = { once.fire() }
                 gatheringDone = finish
                 DispatchQueue.global().asyncAfter(deadline: .now() + 6, execute: finish)
                 // 第一个候选可能在这里挂上回调之前就到了：那就从现在起再等 2 秒。
@@ -215,4 +211,15 @@ final class CallMedia: NSObject, RTCPeerConnectionDelegate {
     }
     func peerConnection(_ peerConnection: RTCPeerConnection, didRemove candidates: [RTCIceCandidate]) {}
     func peerConnection(_ peerConnection: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {}
+}
+
+/// 续体只能恢复一次：超时、收集完成、第一个候选后 2 秒，谁先到谁恢复。
+private final class GatherOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Never>?
+    init(_ continuation: CheckedContinuation<Void, Never>) { self.continuation = continuation }
+    func fire() {
+        lock.lock(); let c = continuation; continuation = nil; lock.unlock()
+        c?.resume()
+    }
 }

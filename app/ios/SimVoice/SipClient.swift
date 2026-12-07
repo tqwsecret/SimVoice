@@ -578,7 +578,6 @@ enum SipCallEvent {
         let closing = socket
         if socketOpen, registered {
             // 真的把 expires=0 发出去并等最终响应（401 挑战也要能收到），最多等 3 秒；
-            // 以前发完立刻把 socket 置空，401 挑战被丢掉，注销实际没完成。
             sendRegister(expires: 0)
             stopTask?.cancel()
             stopTask = Task { @MainActor [weak self] in
