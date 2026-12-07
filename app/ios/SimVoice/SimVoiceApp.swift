@@ -189,7 +189,7 @@ enum L10n {
         "录音路径未准备好，请重新拨打": "Recording path not ready; please redial",
         "正在录音…": "Recording…",
         "通话记录保存失败": "Couldn't save call history",
-        "取消静音": "Unmute", "经阿里云中转（北京）": "Via Aliyun relay (Beijing)", "通话先到北京再转给所选节点，国内网络更稳": "Calls go through Beijing to the chosen node; steadier on China networks", "北京中转暂时停了，已直连所选节点，恢复后自动切回": "Beijing relay is down; connected directly to the node. Will switch back automatically", "静音": "Mute", "听筒": "Earpiece", "扬声器": "Speaker", "蓝牙": "Bluetooth",
+        "取消静音": "Unmute", "经中转": "Via relay", "通话先到中转机再转给所选节点，国内网络更稳": "Calls go through the relay to the chosen node; steadier on China networks", "中转机暂时停了，已直连所选节点，恢复后自动切回": "Relay is down; connected directly to the node. Will switch back automatically", "静音": "Mute", "听筒": "Earpiece", "扬声器": "Speaker", "蓝牙": "Bluetooth",
         "停止录音": "Stop recording", "录音": "Record",
         "拒接": "Decline", "挂断": "Hang up", "接听": "Accept",
         // 照 iOS 原生：键盘默认收起，用这个按钮切换。
@@ -777,10 +777,12 @@ struct DeviceInfo: Decodable, Identifiable, Hashable {
     let route_ready: Bool?
     // / 刚因连不上而自动切回时，是连不上的线路（us1/us2）；其余时候为 nil。
     let route_failed: String?
-    // / 阿里云中转（北京）：`relay` = 这张卡勾了「经阿里云中转」，`relay_available` = 服务器配了中转机，
+    // / 中转：`relay` = 这张卡勾了「经中转」，`relay_available` = 机主在中转程序里登录过（有中转机），
+    // / `relay_name` = 中转机名字（例如「阿里云北京」），
     // / `relay_down` = 勾了但中转机暂时停了，主控已让板子直连所选节点（恢复后自动切回）。
     let relay: Bool?
     let relay_available: Bool?
+    let relay_name: String?
     let relay_down: Bool?
     // / 网关脚本版本；老服务端或没上报时为 nil。
     let version: String?
@@ -2025,7 +2027,7 @@ private struct OkReply: Decodable { let ok: Bool }
 private struct RouteTestReply: Decodable { let ok: Bool; let requested_at: Double }
 
 /// 版本号是否不低于 minimum（按数字逐段比较，1.3.35 > 1.3.9）。
-/// 语音线路（节点）的显示名：线路名大写（US1、HK…）。是否经阿里云中转是单独的勾选。
+/// 语音线路（节点）的显示名：线路名大写（US1、HK…）。是否经中转是单独的勾选。
 @MainActor func voiceRouteLabel(_ route: String, _ lang: LanguageManager) -> String {
     route.uppercased()
 }
@@ -5271,7 +5273,7 @@ struct SettingsView: View {
                             }
                         }
                         .disabled(!store.connected || store.busy || voice.hasCall)
-                        // 经阿里云中转：任意节点都能勾；板子 → 北京 → 所选节点。
+                        // 经中转：任意节点都能勾；板子 → 中转机 → 所选节点。
                         if device.relay_available == true {
                             Toggle(isOn: Binding(
                                 get: { device.relay ?? false },
@@ -5282,9 +5284,9 @@ struct SettingsView: View {
                                     }
                                 })) {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(lang.t("经阿里云中转（北京）"))
-                                    Text(lang.t(device.relay_down == true ? "北京中转暂时停了，已直连所选节点，恢复后自动切回"
-                                                                         : "通话先到北京再转给所选节点，国内网络更稳"))
+                                    Text(lang.t("经中转") + ((device.relay_name ?? "").isEmpty ? "" : "（\(device.relay_name!)）"))
+                                    Text(lang.t(device.relay_down == true ? "中转机暂时停了，已直连所选节点，恢复后自动切回"
+                                                                         : "通话先到中转机再转给所选节点，国内网络更稳"))
                                         .font(.caption)
                                         .foregroundStyle(device.relay_down == true ? Color.orange : Color.secondary)
                                 }
