@@ -1130,10 +1130,6 @@ struct DeviceWiFiRows: View {
                 Text(lang.t("设备自己报告的用量，不是运营商账单；应当一直为 0。"))
                     .font(.footnote).foregroundStyle(.secondary)
             }
-        } else {
-            AdaptiveLabeledValue(title: lang.t("WiFi 名称"), trailingInStack: true) {
-                Text(lang.t("这台设备没有 WiFi。")).foregroundStyle(.secondary)
-            }
         }
     }
 }
@@ -1550,7 +1546,7 @@ struct DeviceLogView: View {
                 if let message {
                     Text(message).font(.footnote).foregroundStyle(.orange)
                 }
-            } header: { Text(lang.t("诊断日志")) }
+            }
             .disabled(working || !store.connected)
 
             Section {
@@ -1683,7 +1679,7 @@ struct DeviceQuietView: View {
                 if draft.quiet_mode == "poweroff" && !poweroffAllowed {
                     Text(poweroffBlock).font(.footnote).foregroundStyle(.orange)
                 }
-            } header: { Text(lang.t("定时静音 / 关机")) }
+            }
 
             if draft.quiet_mode != "off" {
                 Section {
@@ -4397,7 +4393,7 @@ struct MessageTrashView: View {
                 }
             }
             .environment(\.editMode, .constant(.active))
-            .navigationTitle(lang.t("短信回收站"))
+            .navigationTitle(picked.isEmpty ? lang.t("短信回收站") : String(format: lang.t("已选 %d"), picked.count))
             .navigationBarTitleDisplayMode(.inline)
             .refreshable { await reload() }
             .task { await reload() }
@@ -4415,8 +4411,6 @@ struct MessageTrashView: View {
                         Task { working = true; actionError = await store.restoreMessages(ids: ids); working = false; await reload() }
                     }
                     .disabled(picked.isEmpty || working)
-                    Spacer()
-                    Text(String(format: lang.t("已选 %d"), picked.count)).font(.footnote).foregroundStyle(.secondary)
                     Spacer()
                     Button(lang.t("永久删除"), role: .destructive) { confirmPurge = true }
                         .disabled(picked.isEmpty || working)
@@ -5393,6 +5387,7 @@ struct SettingsView: View {
                     }
                     if let device = store.selectedDeviceInfo {
                         Text(lang.t("接听设置")).font(.footnote).foregroundStyle(.secondary)
+                            .padding(.top, 10).listRowSeparator(.hidden)
                         Picker(lang.t("自动接听"), selection: $gwAnswerMode) {
                             Text(lang.t("关闭", "off")).tag("off")
                             Text(lang.t("服务器立即接听")).tag("immediate")
@@ -6498,16 +6493,18 @@ struct AddDeviceFlow: View {
             model = value; failure = nil; step = .scan
         } label: {
             HStack(spacing: 14) {
-                Image(systemName: icon).font(.title2).frame(width: 32)
+                Image(systemName: icon).font(.title2).frame(width: 32).foregroundStyle(Color("AccentColor"))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.headline).foregroundStyle(.primary)
-                    Text(lang.t(detail)).font(.footnote).foregroundStyle(.secondary)
+                    Text(title).font(.headline).foregroundStyle(Color.primary)
+                    Text(lang.t(detail)).font(.footnote).foregroundStyle(Color.secondary)
                 }
                 Spacer()
-                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Color(.tertiaryLabel))
             }
             .padding(.vertical, 6)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
     }
 
     // MARK: ② 扫码

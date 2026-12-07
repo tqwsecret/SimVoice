@@ -100,3 +100,4 @@ doc/                 产品文档.md、HANDOFF.md、私密.md（本机）
 - 2026-12-07　删除节点 us2；运维巡检改成按站点配置逐个探测节点隧道。CI 路径跟上新目录。中转 Linux 版撤回（机主说先不做）。
 - 2026-12-07　服务器清理：主控删旧备份 / 旧库 / 迁移前文件，日志上限 300M（/etc/systemd/journald.conf.d/size.conf），16G → 13G；保留迁移整包、最新库备份、最新 env / relay 配置备份。香港只删了 SimVoice 安装脚本。
 - 2026-12-07　iOS 1.1.3 (13)：删历史性注释、修 `// /` 注释；短信 / 通话 / 联系人 / 语音空列表统一样式；清掉编译警告（Sendable、allowBluetooth 改名）；模拟器离线演示不再被假 token 踢出登录。截图脚本思路：`SIMCTL_CHILD_SIMVOICE_DEMO_TOKEN=demo …_DEVICES=1 …_OFFLINE=1 …_TAB=n xcrun simctl launch`。
+- 2026-12-07　iOS 1.1.3 (14)（已传 TestFlight）：模拟器逐页检查后修：没有 Wi‑Fi 的设备不再显示「WiFi 名称：这台设备没有 WiFi。」；「接听设置」改成小标题样式；添加设备向导的型号说明不再整行变蓝；定时静音、诊断日志页去掉和大标题重复的小标题；回收站「已选 N」移到标题（iOS 26 底栏会把它挤成小圆）。
