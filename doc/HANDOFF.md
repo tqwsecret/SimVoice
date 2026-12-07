@@ -63,7 +63,6 @@ doc/                 产品文档.md、HANDOFF.md、私密.md（本机）
 ## 6. 当前待办 / 已知问题
 
 - Air8000W 2.4.19（主机名）已提交但未发布升级包。`wlan.hostname` 在 Air8000 固件上是否生效没有真机验证：发布后看板子日志里的 `WIFI HOSTNAME` 行和路由器设备列表。
-- 780 国内版底层固件 `LuatOS-SoC_V2054_Air780EHV_13_DTMF.soc`（DTMF 补丁版）2026-12-07 整理时被误删，本机已没有（只有重烧 780 才需要；780 已冻结）。可从 Dropbox「已删除文件」恢复到 `air/`。
 - 出厂包含共享设备密钥：只用 `vps/scripts/downloads.sh push ... --user <机主邮箱>` 放到机主自己的下载区，**不要放 all/**，也不要进仓库。
 - us3 从本机 SSH 登不上（公钥不对）；如果它是 git 形态，目录调整后它的自动更新会停（运行副本被删）。计划删除 us3，删前问机主。
 - `.github/workflows/sanity.yml` 的路径还没跟着改（推送需要 GitHub 令牌带 `workflow` 权限，等机主授权）。
