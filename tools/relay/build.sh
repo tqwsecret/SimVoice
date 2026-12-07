@@ -1,8 +1,8 @@
 #!/bin/bash
-# 编译 Windows 版 SimVoice 阿里云中转（北京）：bash tools/node_win/build.sh → build/node_win/SimVoiceRelay.exe
+# 编译 Windows 版 SimVoice 阿里云中转（北京）：bash tools/relay/build.sh → build/relay/SimVoiceRelay.exe
 set -euo pipefail
 cd "$(dirname "$0")"
-OUT=../../build/node_win
+OUT=../../build/relay
 mkdir -p "$OUT"
 go vet ./...
 GOOS=windows GOARCH=amd64 go vet ./...

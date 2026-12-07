@@ -6,8 +6,8 @@
 
 ## 新手先看
 
-- 不了解这个项目：先看 [项目介绍](docs/项目介绍.md)。
-- 想用最简单、最省钱的方式部署：看 [低成本部署指南](docs/低成本部署.md)，里面有一份可以直接发给 TRAE 的提示词。
+- 不了解这个项目：先看 [项目介绍](doc/项目介绍.md)。
+- 想用最简单、最省钱的方式部署：看 [低成本部署指南](doc/低成本部署.md)，里面有一份可以直接发给 TRAE 的提示词。
 
 ## 功能
 
@@ -23,26 +23,29 @@
 
 ```text
 iPhone App / 网页 ── SIP over WSS + WebRTC ──┐
-                                             Asterisk（US1 / US2 / HK）── SIP ── 板子 ── VoLTE ── 对方电话
-iPhone App / 网页 ── HTTPS 443 ── 主控 API ──┘        （板子经 Wi‑Fi / 电脑桥接 / 4G 上网）
+                                             语音节点（Asterisk，可无限增加）── SIP ── 板子 ── VoLTE ── 对方电话
+iPhone App / 网页 ── HTTPS 443 ── 主控 API ──┘        （国内板子可经阿里云中转到节点）
 ```
 
-- **板子**：合宙 Air780EHV / Air780EHN（4G）、Air8000W（4G + Wi‑Fi）。运行 LuatOS Lua 脚本，负责短信收发、VoLTE ↔ SIP 桥接、心跳和远程升级。
-- **主控 US1**：HTTPS API（短信、设备、通话记录、升级、日志、网页版），同时是一台 Asterisk 语音节点。
-- **语音节点**：US1、US2、HK（可选），App 按卡选择线路。
-- **客户端**：iOS（SwiftUI + 自写 SIP over WebSocket + WebRTC）；网页版功能相近；安卓尚未实现。
-- **桥接程序**：板子用 USB 插电脑时借电脑网络上网，支持 Windows、macOS、群晖、飞牛和普通 Linux。
+- **主控（只有一台）**：任意有公网 HTTPS 访问的 Linux（VPS，或有公网的群晖 / 飞牛），24 小时运行。负责账号鉴权、短信、通话记录、录音、升级、日志、网页版；同时也是一个语音节点（us1）。
+- **语音节点**：任意 Linux，`tools/node_install.sh --enroll` 一键加入；可随时增删（主控除外）。
+- **中转（可选）**：`tools/relay`，Windows 程序，登录账号后按账号转发「板子 → 中转 → 板子选的节点」。国内板子直连节点不通时，主控会自动让它经中转（一小时后再试直连）。
+- **板子**：只维护合宙 **Air8000W**（4G + Wi‑Fi）。Air780EHV / Air780EHN 已停止开发，保留最后稳定版脚本（`air/780-*`），不再发升级包。
+- **客户端**：iOS（SwiftUI + 自写 SIP over WebSocket + WebRTC）；网页版；安卓尚未实现。
+- **辅助工具**：`tools/bridge`，板子插 USB 借电脑上网、看日志、配 Wi‑Fi；支持 Windows、macOS、群晖、飞牛和普通 Linux。
 
 ## 目录
 
 ```text
-air/                        板子脚本（四个板型文件夹）和烧录说明
+air/8000-china/             Air8000W 板子脚本（唯一在维护的板型）
+air/780-*/                  Air780 最后稳定版脚本（冻结，不再更新）
 app/ios/                    iOS App（Xcode 工程）
-app/android/                安卓占位（尚未实现）
-bridge/                     USB 桥接程序源码（Windows / macOS / NAS）和打包脚本
-vps/                        服务端：Python API、Asterisk 配置、nginx、systemd、网页版
-config/                     统一配置模板
-tools/                      配置渲染、部署、发布、检查工具
+tools/bridge/               辅助工具（USB 桥接 / 日志 / 配 Wi‑Fi）源码和打包脚本
+tools/relay/                中转程序（Windows，Go）
+tools/*.sh, tools/*.py      部署、节点安装、发布升级包、配置渲染、体检
+vps/                        服务端：Python API、Asterisk、nginx、systemd、网页版（路径被服务器自动更新使用，不要改名）
+config/                     统一配置模板（真实配置 config.local.jsonc 不进仓库）
+doc/                        说明文档；doc/HANDOFF.md 是给接手开发者（人或 AI）的接续文档
 ```
 
 ## 快速开始
@@ -134,7 +137,7 @@ python3 tools/configure.py get api.host   # 读取单个值
 cd vps/opt-simvoice && python3 -m unittest discover -p 'test_*.py'
 
 # 桥接程序
-cd bridge/src && python3 -m unittest test_bridge
+cd tools/bridge/src && python3 -m unittest test_bridge
 
 # 板子脚本的电脑端模拟测试（需要 lua5.3）
 for f in tools/tests/test_*.lua; do lua5.3 "$f"; done

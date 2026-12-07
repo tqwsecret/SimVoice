@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""打群晖套件 bridge/bin/SimVoiceBridge-synology.spk。纯 Python 脚本，所有机型通用。"""
+"""打群晖套件 tools/bridge/bin/SimVoiceBridge-synology.spk。纯 Python 脚本，所有机型通用。"""
 import io
 import re
 import tarfile

@@ -424,7 +424,7 @@ Device Token   : $SIMVOICE_DEVICE_TOKEN
                 （同理 NODE_SSH_HK / NODE_SSH_CA）；下次 timer 触发会自动 ssh 过去
 
 测速/连不通时看这几个
-  1. 域名 DNS 必须解析到 $PUBLIC_IP（dig $DOMAIN）
+  1. 域名 DNS 必须解析到 ${PUBLIC_IP}（dig ${DOMAIN}）
   2. UDP 5060 和 10000-10039 在云安全组/本机 UFW 都放了（ufw status）
   3. 证书失败的话浏览器会有警告，测试阶段忽略即可，DNS 通了之后
      手动跑 certbot --nginx -d $DOMAIN 重新申请

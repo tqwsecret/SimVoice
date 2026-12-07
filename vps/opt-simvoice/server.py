@@ -171,7 +171,7 @@ def normalize_sms_number(raw, mcc):
 
 # 语音节点：美国是主控，也是默认节点。网关和 App 账号由 node_sync 自动同步到每个节点，所以任何 SIM 都能选任何节点。
 VOICE_ROUTES = dict(SITE["voice_routes"])
-# 中转（tools/node_win = SimVoice 中转程序，例如装在阿里云北京的 Windows 上）：每个账号可以有一台自己的中转机。
+# 中转（tools/relay = SimVoice 中转程序，例如装在阿里云北京的 Windows 上）：每个账号可以有一台自己的中转机。
 # 中转程序用账号登录（和 App 一样），每 20 秒来拿一次对照表（/v1/relay/map），同时登记自己的公网 IPv4。
 # 设备在选好的节点之外可以勾「经中转」：勾了就让板子把 SIP 和通话声音发到这个账号的中转机，中转机按板子选的节点
 # 原样转过去；节点给这台网关端点设 media_address=中转 IP。App 照旧直连节点。主控只有 US1。

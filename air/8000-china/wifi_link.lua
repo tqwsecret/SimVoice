@@ -434,6 +434,20 @@ function M.start()
             if fskv.set("wifi_failed", trying) then fskv.del("wifi_trying") end
         end
     end
+    -- 路由器里显示的设备名：默认是 LuatOS_<MAC>，改成 SimVoice + MAC 后 4 位（例如 SimVoice7E61），方便在路由器里认出来。
+    -- 要在 wlan.init 之前设。不同固件 wlan.hostname 的参数形式不一样（带不带适配器序号），两种都试，读回来对上为准。
+    if wlan and type(wlan.hostname) == "function" then
+        local ok_mac, mac = pcall(wlan.getMac)
+        local tail = (ok_mac and type(mac) == "string") and mac:gsub("[^%x]", ""):sub(-4):upper() or ""
+        local name = "SimVoice" .. tail
+        pcall(wlan.hostname, 0, name)
+        local _, now = pcall(wlan.hostname, 0)
+        if now ~= name then
+            pcall(wlan.hostname, name)
+            _, now = pcall(wlan.hostname)
+        end
+        info("HOSTNAME", tostring(now))
+    end
     if wlan and type(wlan.init) == "function" then pcall(wlan.init) end
     sys.subscribe("IP_LOSE", function(adapter)
         if adapter == STA then sys.publish("WIFI_CHECK") end

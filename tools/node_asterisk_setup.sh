@@ -20,7 +20,7 @@ SOUNDS=/usr/share/asterisk/sounds
 
 log() { printf '[node_asterisk_setup] %s\n' "$*"; }
 [ -d "$APP_DIR/.git" ] || { log "$APP_DIR 不是 git 仓库，跳过（扁平部署的节点由 deploy_node.sh 管）"; exit 0; }
-[ -f "$SITE" ] || { log "缺少 $SITE，跳过"; exit 0; }
+[ -f "$SITE" ] || { log "缺少 ${SITE}，跳过"; exit 0; }
 id asterisk >/dev/null 2>&1 || { log "没有 asterisk 用户，跳过"; exit 0; }
 
 MASTER="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["api_host"])' "$SITE")"
@@ -92,7 +92,7 @@ for f in simvoice-greeting.wav simvoice-nobodyavail.wav; do
     install -m 644 "$TMP/$f" "$SOUNDS/$f"
     log "已下载提示音 $f"
   else
-    log "警告：提示音 $f 下载失败（https://$MASTER/n/$f），无人接听时会没有提示音"
+    log "警告：提示音 $f 下载失败（https://$MASTER/n/${f}），无人接听时会没有提示音"
   fi
 done
 

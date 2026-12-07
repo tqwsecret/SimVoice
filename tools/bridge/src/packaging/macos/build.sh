@@ -1,10 +1,10 @@
 #!/bin/bash
-# 编译 macOS 菜单栏程序，不依赖 Python。输出 bridge/bin/SimVoiceBridge-macos.dmg。
+# 编译 macOS 菜单栏程序，不依赖 Python。输出 tools/bridge/bin/SimVoiceBridge-macos.dmg。
 # 需要 Xcode 命令行工具。有 Developer ID 证书时设置 SIGN_IDENTITY，否则用临时签名。
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BRIDGE="$(cd "$HERE/../.." && pwd)"
-ROOT="$(cd "$BRIDGE/../.." && pwd)"
+ROOT="$(cd "$BRIDGE/../../.." && pwd)"
 OUT="$(cd "$BRIDGE/.." && pwd)/bin"
 VERSION="1.3.0"
 BUNDLE_ID="$(python3 "$ROOT/tools/configure.py" get bridge.macos_bundle_id)"

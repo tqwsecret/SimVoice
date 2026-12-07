@@ -6,11 +6,11 @@ app/ios/Config.generated.xcconfig
 build/
 air/*/config.lua
 air/*/config.lua.*.bak
-bridge/bin/
-bridge/dist/
-bridge/src/packaging/windows/bin/
-bridge/src/packaging/windows/obj/
-bridge/src/packaging/macos/dist/
+tools/bridge/bin/
+tools/bridge/dist/
+tools/bridge/src/packaging/windows/bin/
+tools/bridge/src/packaging/windows/obj/
+tools/bridge/src/packaging/macos/dist/
 
 # 私有资料和本机文件
 doc/private/

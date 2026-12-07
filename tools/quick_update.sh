@@ -72,7 +72,7 @@ if [ $GIT_MODE = 1 ]; then
   fi
   NEW_HEAD="$(git rev-parse HEAD)"
   if [ "$OLD_HEAD" = "$NEW_HEAD" ]; then
-    log "代码已是最新（$NEW_HEAD）"
+    log "代码已是最新（${NEW_HEAD}）"
     exit 0
   fi
   log "代码已更新: $OLD_HEAD → $NEW_HEAD"

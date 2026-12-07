@@ -8,7 +8,7 @@
 #
 # 体检内容（全部只读，不改代码、不打印任何密钥）：
 #   1. 本机关键文件是否齐全
-#   2. 780 两套烧录脚本（中国/加拿大）除 config.lua 外逐字节一致、目录里无子目录
+#   2. 板子脚本：板型正确、目录里无子目录（780 冻结，不再要求和 8000 一致）
 #   3. VPS 服务端单元测试（vps/opt-simvoice/test_*.py）
 #   4. iOS 源码类型检查（可用 Xcode + WebRTC 模块）
 #   5. VPS 可达性 + 本机↔VPS 服务端文件哈希是否一致
@@ -20,7 +20,7 @@ set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 AIR="$ROOT/air"
-# 四个脚本文件夹：除 config.lua 外逐字节相同；板型只看 config.lua 的 BOARD_PROFILE。
+# 四个脚本文件夹：8000-china 在维护，780 三个冻结；板型只看 config.lua 的 BOARD_PROFILE。
 BOARD_DIRS=("780-canada-usb-only:air780_usb_only" "780-canada:air780" "780-china:air780" "8000-china:air8000")
 REF="$AIR/8000-china"
 SRV="$ROOT/vps/opt-simvoice"
@@ -59,7 +59,7 @@ FILES=(
   "vps/h5/app.js|网页版脚本"
   "vps/etc-asterisk/simvoice-web.conf.tmpl|网页版 WSS 传输"
   "README.md|项目说明文档"
-  "doc/开发历史.md|开发历史和踩坑记录"
+  "doc/private/开发历史.md|开发历史和踩坑记录（本机私有）"
 )
 for item in "${FILES[@]}"; do
   p="${item%%|*}"; d="${item##*|}"
@@ -88,8 +88,7 @@ for item in "${BOARD_DIRS[@]}"; do
   # 板型只读这一行，不读别的配置内容（config.lua 含凭据）。
   if grep -Eq "BOARD_PROFILE *= *\"$want\"" "$d/config.lua" 2>/dev/null; then ok "air/${item%%:*} 板型 $want"
   else no "air/${item%%:*} 的 config.lua 没有 BOARD_PROFILE = \"$want\""; fi
-  diffs="$(diff -rq "$REF" "$d" -x config.lua 2>&1)"
-  [ -z "$diffs" ] || no "air/${item%%:*} 和 8000-china 除 config.lua 外不一致：$diffs"
+  # 780 三个文件夹是冻结的最后稳定版（2026-12-07 起不再跟 8000 同步），不再要求和 8000-china 一致。
 done
 grep -Eq 'WIFI_SSID *= *""' "$REF/config.lua" && ok "8000 默认不预置 Wi‑Fi（用热点配网）" || no "8000 的 config.lua 预置了 Wi‑Fi（应留空，用热点配网）"
 # Lua 5.3 语法检查 + 全局变量检查（luac 由 tools/setup_luac.sh 准备；config.lua 含凭据，不检查以免报错信息带出内容）。
@@ -168,9 +167,9 @@ if [ -f "$ROOT/config/config.local.jsonc" ]; then
 else
   wr "没有 config/config.local.jsonc，跳过配置一致性检查"
 fi
-if [ -f "$ROOT/bridge/src/test_bridge.py" ]; then
+if [ -f "$ROOT/tools/bridge/src/test_bridge.py" ]; then
   blog="$(mktemp)"
-  if (cd "$ROOT/bridge/src" && python3 -m unittest test_bridge >"$blog" 2>&1); then
+  if (cd "$ROOT/tools/bridge/src" && python3 -m unittest test_bridge >"$blog" 2>&1); then
     ok "桥接单测通过：$(grep -Eo 'Ran [0-9]+ tests' "$blog" | head -1)"
   else
     no "桥接单测失败，日志：$blog"; tail -6 "$blog" | sed 's/^/      /'

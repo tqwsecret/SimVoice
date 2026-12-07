@@ -16,7 +16,7 @@
 //
 // 同目录放 relay.json 可覆盖默认配置。
 //
-// 编译：bash tools/node_win/build.sh
+// 编译：bash tools/relay/build.sh
 package main
 
 import (

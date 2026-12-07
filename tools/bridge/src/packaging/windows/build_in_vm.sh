@@ -1,5 +1,5 @@
 #!/bin/bash
-# 在 Parallels 的 Windows 虚拟机里用系统自带的 csc 编译，输出 bridge/bin/SimVoice 辅助工具.exe（虚拟机里编译用的名字仍是 SimVoiceBridge-Windows.exe）。
+# 在 Parallels 的 Windows 虚拟机里用系统自带的 csc 编译，输出 tools/bridge/bin/SimVoice 辅助工具.exe（虚拟机里编译用的名字仍是 SimVoiceBridge-Windows.exe）。
 # 编译成 AnyCPU：x64 和 ARM 的 Windows 都能运行，只需要系统自带的 .NET Framework 4。
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"

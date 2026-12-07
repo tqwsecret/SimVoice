@@ -17,7 +17,7 @@
 cd vps/opt-simvoice && python3 -m unittest discover -p 'test_*.py'
 
 # 桥接程序
-cd bridge/src && python3 -m unittest test_bridge
+cd tools/bridge/src && python3 -m unittest test_bridge
 
 # 板子脚本（需要 lua5.3）
 for f in tools/tests/test_*.lua; do lua5.3 "$f"; done

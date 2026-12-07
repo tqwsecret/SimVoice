@@ -82,7 +82,7 @@ PUBLIC_IP="$(curl -4 -sS https://api.ipify.org || curl -4 -sS https://ifconfig.m
 info "=== SimVoice 节点部署 ==="
 info "主控 SSH   : $MASTER_SSH"
 info "节点名     : $NODE_NAME"
-info "节点域名   : $NODE_HOST（须已解析到本机公网 IP）"
+info "节点域名   : ${NODE_HOST}（须已解析到本机公网 IP）"
 info "公网 IP    : ${PUBLIC_IP:-未知（节点也能工作，SDP 可能走 NAT）}"
 info "仓库       : https://github.com/tqwsecret/SimVoice"
 info "全程不生成任何账号/密码/Token，凭据全部由主控侧下发"
@@ -159,7 +159,7 @@ PUB_KEY="$(cat "$NODE_KEY.pub")"
 # ---- 4.5 自动注册：把公钥交给主控，无需人工复制 ----
 ENROLLED=0
 if [ -n "$ENROLL_URL" ] && [ -n "$ENROLL_TOKEN" ]; then
-  info "自动注册到主控（$ENROLL_URL）"
+  info "自动注册到主控（${ENROLL_URL}）"
   # 一并报上节点域名和本机 SSH 主机公钥：主控据此自动建 WSS 隧道（主机公钥直接钉住，不做首次信任）。
   HOST_KEY="$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null || true)"
   PAYLOAD="$(python3 - "$ENROLL_TOKEN" "$PUB_KEY" "$NODE_NAME" "$NODE_HOST" "$HOST_KEY" <<'PY'
@@ -174,7 +174,7 @@ PY
       ENROLLED=1
       ok "已自动注册到主控，主控侧无需任何操作"
       printf '%s' "$RESP" | grep -q '"web": *true' \
-        && ok "主控已自动配好 App / 网页到本节点的 WSS 通道（/ws-$NODE_NAME）" \
+        && ok "主控已自动配好 App / 网页到本节点的 WSS 通道（/ws-${NODE_NAME}）" \
         || warn "主控没能配 WSS 通道：$(printf '%s' "$RESP" | sed -n 's/.*"web_error": *"\([^"]*\)".*/\1/p')"
     else
       warn "主控返回：$RESP"
@@ -289,7 +289,7 @@ EOF
 # 本地仓库还是旧版、没有这两个脚本时，从主控站点补下载（不依赖 GitHub 是否已推送）。
 systemctl daemon-reload
 systemctl enable asterisk >/dev/null
-# apt 安装时 Asterisk 已用默认配置启动过；上面刚写了新 pjsip.conf，必须重启才会绑定 $SIP_PORT。
+# apt 安装时 Asterisk 已用默认配置启动过；上面刚写了新 pjsip.conf，必须重启才会绑定 ${SIP_PORT}。
 # 新装机没有通话，直接重启；万一已有通话则只重载，不打断通话。
 _calls="$(asterisk -rx 'core show channels count' 2>/dev/null | awk '/active call/{print $1}' || true)"
 if [ "${_calls:-0}" -gt 0 ] 2>/dev/null; then

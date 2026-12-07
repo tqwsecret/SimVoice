@@ -81,7 +81,7 @@ def site_json(config):
     return dict(
         api_host=config["api"]["host"],
         voice_routes={name: node["host"] for name, node in nodes.items()},
-        # 中转线路（阿里云 Windows 上的 tools/node_win（SimVoice 国内节点））：{"cn": {"host": 中转 IP, "node": 背后的节点名}}
+        # 中转线路（阿里云 Windows 上的 tools/relay（SimVoice 国内节点））：{"cn": {"host": 中转 IP, "node": 背后的节点名}}
         voice_relay=config.get("voice_relay") or {},
         # "web": false 的节点（只跑 App/SIP、没配 nginx + 证书）不进网页版列表，
         # 否则网页会列出一个 wss 连不上的服务器。

@@ -63,7 +63,7 @@ case "$cmd" in
       scp -q "$SRC" "$HOST:$TMP/f"
       ssh -o BatchMode=yes "$HOST" "set -e; install -d -o root -g simvoice -m 750 '$DEST' \"\$(dirname '$DEST/$NAME')\"
         install -o root -g simvoice -m 640 $TMP/f '$DEST/$NAME.tmp'; mv '$DEST/$NAME.tmp' '$DEST/$NAME'; rm -rf $TMP
-        echo \"已放好：$SCOPE/$NAME（\$(stat -c %s '$DEST/$NAME') 字节）\""
+        echo \"已放好：$SCOPE/${NAME}（\$(stat -c %s '$DEST/$NAME') 字节）\""
     fi
     ;;
   ls)
