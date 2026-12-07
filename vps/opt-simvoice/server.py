@@ -20,6 +20,7 @@ import quiet
 import voice_storage
 import transcription
 import hashlib
+import ipaddress
 import hmac
 import secrets
 import json
@@ -165,44 +166,108 @@ def normalize_sms_number(raw, mcc):
 
 # 语音节点：美国是主控，也是默认节点。网关和 App 账号由 node_sync 自动同步到每个节点，所以任何 SIM 都能选任何节点。
 VOICE_ROUTES = dict(SITE["voice_routes"])
-# 阿里云中转（北京，tools/node_win = SimVoice 国内中转）：每台设备在选好的节点之外可以勾「经阿里云中转」。
-# 勾了就让板子把 SIP 和通话声音发到中转机，中转机从主控拿对照表（/v1/relay/map），按板子选的节点原样转过去；
-# 节点给这台网关端点设 media_address=中转 IP。App 照旧直连节点。主控只有 US1。
+# 中转（tools/node_win = SimVoice 中转程序，例如装在阿里云北京的 Windows 上）：每个账号可以有一台自己的中转机。
+# 中转程序用账号登录（和 App 一样），每 20 秒来拿一次对照表（/v1/relay/map），同时登记自己的公网 IPv4。
+# 设备在选好的节点之外可以勾「经中转」：勾了就让板子把 SIP 和通话声音发到这个账号的中转机，中转机按板子选的节点
+# 原样转过去；节点给这台网关端点设 media_address=中转 IP。App 照旧直连节点。主控只有 US1。
 def _relay_host(site):
+    """老配置（site_config 里写死一台中转机）：启动时迁成管理员账号的中转机。"""
     info = site.get("voice_relay")
     if not isinstance(info, dict):   # 兼容第一版：voice_relays = {"cn": {"host": ...}}
         info = next(iter((site.get("voice_relays") or {}).values()), None)
     host = str(info.get("host") or "") if isinstance(info, dict) else ""
-    return host if re.fullmatch(r"[0-9]{1,3}(\.[0-9]{1,3}){3}", host) else None
+    return host if public_ipv4(host) else None
 
 
-VOICE_RELAY_HOST = _relay_host(SITE)
-# 中转机心跳：它每 20 秒来拿一次对照表。超过 RELAY_DOWN_AFTER 没来就当它挂了，
+def public_ipv4(text):
+    """中转机地址只收公网 IPv4（节点的 media_address 要用）。"""
+    try:
+        ip = ipaddress.IPv4Address(str(text))
+    except (ipaddress.AddressValueError, ValueError):
+        return False
+    return not any(ip in net for net in _NOT_PUBLIC)
+
+
+_NOT_PUBLIC = [ipaddress.IPv4Network(n) for n in (
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+    "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4")]
+
+
+# 中转机心跳：超过 RELAY_DOWN_AFTER 秒没来拿对照表就当它挂了，
 # 勾了中转的板子自动改回直连所选节点（电话不断），它回来后再自动切回中转。
 RELAY_DOWN_AFTER = 180
-RELAY_STATE = dict(seen=0.0, alive=None)   # 进程内镜像；持久化在 relay_state 表，重启不会误判掉线
+RELAYS = {}          # owner_id → dict(host, seen, name, version)；镜像 relay 表，进程内读，重启从表恢复
+RELAY_ALIVE = {}     # owner_id → 上次巡检时是否在线（只用来发现「刚掉线」）
+RELAY_LOCK = threading.Lock()
 
 
-def relay_alive(now=None):
+def relay_of(owner):
+    if owner is None:
+        return None
+    with RELAY_LOCK:
+        info = RELAYS.get(int(owner))
+        return dict(info) if info else None
+
+
+def relay_alive(owner, now=None):
+    info = relay_of(owner)
     now = time.time() if now is None else now
-    return bool(VOICE_RELAY_HOST) and now - RELAY_STATE["seen"] < RELAY_DOWN_AFTER
+    return bool(info) and now - (info["seen"] or 0) < RELAY_DOWN_AFTER
 
 
-def relay_mark_seen(db, now=None):
-    """中转机来拿对照表：记下时间。返回它是不是刚从「掉线」恢复（调用方据此重写节点策略）。"""
+def relay_hosts():
+    with RELAY_LOCK:
+        return {info["host"] for info in RELAYS.values()}
+
+
+def relay_load(db):
+    """从 relay 表恢复进程内镜像（启动时）。"""
+    rows = db.execute("SELECT owner_id, host, seen, name, version FROM relay").fetchall()
+    with RELAY_LOCK:
+        RELAYS.clear()
+        for row in rows:
+            RELAYS[int(row["owner_id"])] = dict(host=row["host"], seen=row["seen"] or 0.0,
+                                                name=row["name"] or "", version=row["version"] or "")
+
+
+def relay_register(db, owner, host, name="", version="", now=None):
+    """中转机来拿对照表：登记 / 更新它的地址和心跳。返回是否要重写节点策略（新登记、换了 IP、刚从掉线恢复）。"""
     now = time.time() if now is None else now
-    was = relay_alive(now)
-    RELAY_STATE["seen"] = now
-    db.execute("INSERT INTO relay_state(id,seen) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET seen=excluded.seen", (now,))
-    return not was
+    owner = int(owner)
+    old = relay_of(owner)
+    was_alive = relay_alive(owner, now)
+    name, version = str(name or "")[:40], str(version or "")[:20]
+    db.execute("INSERT INTO relay(owner_id,host,seen,name,version) VALUES(?,?,?,?,?) ON CONFLICT(owner_id) DO UPDATE SET "
+               "host=excluded.host,seen=excluded.seen,name=excluded.name,version=excluded.version",
+               (owner, host, now, name, version))
+    with RELAY_LOCK:
+        RELAYS[owner] = dict(host=host, seen=now, name=name, version=version)
+        RELAY_ALIVE[owner] = True
+    return not was_alive or not old or old["host"] != host
+
+
+def relay_remove(db, owner):
+    """中转程序退出登录：删掉这个账号的中转机，板子改回直连。返回原来有没有。"""
+    db.execute("DELETE FROM relay WHERE owner_id=?", (int(owner),))
+    with RELAY_LOCK:
+        RELAY_ALIVE.pop(int(owner), None)
+        return RELAYS.pop(int(owner), None) is not None
 
 
 def relay_check_down(now=None):
-    """中转机是否刚刚超时（每个进程只报一次）。"""
-    alive = relay_alive(now)
-    changed = RELAY_STATE["alive"] is not None and RELAY_STATE["alive"] and not alive
-    RELAY_STATE["alive"] = alive
+    """有没有中转机刚刚超时（每台只报一次）。"""
+    changed = False
+    with RELAY_LOCK:
+        owners = list(RELAYS)
+    for owner in owners:
+        alive = relay_alive(owner, now)
+        with RELAY_LOCK:
+            if RELAY_ALIVE.get(owner) and not alive:
+                changed = True
+            RELAY_ALIVE[owner] = alive
     return changed
+
+
 # 旧 App 只会发 us；停用名单里的地址开机时迁回 us1。
 VOICE_ROUTE_ALIASES = {"us": "us1"}
 RETIRED_VOICE_HOSTS = tuple(SITE["retired_voice_hosts"])
@@ -257,7 +322,7 @@ def store_route_test(db, device, data, now=None):
     if not isinstance(host, str) or len(host) > 64:
         raise ValueError()
     route = voice_route_of(host)
-    if VOICE_RELAY_HOST and host == VOICE_RELAY_HOST:   # 经中转测的：算到这台设备所选的节点上
+    if host in relay_hosts():   # 经中转测的：算到这台设备所选的节点上
         row = db.execute("SELECT sip_server FROM device WHERE id=?", (device,)).fetchone()
         route = voice_route_of(row["sip_server"] if row else None)
     record = dict(route=route, net=net, sent=sent, received=received, avg=avg, max=maximum)
@@ -265,41 +330,49 @@ def store_route_test(db, device, data, now=None):
                (json.dumps(record), time.time() if now is None else now, device))
 
 
+def _owner(row):
+    try:
+        return row["owner_id"]
+    except (IndexError, KeyError):
+        return None
+
+
 def relay_wanted(row):
-    """用户是否给这台设备勾了「经阿里云中转」。"""
-    return bool(VOICE_RELAY_HOST and row["voice_relay"])
+    """这台设备勾了「经中转」，而且机主有中转机。"""
+    return bool(row["voice_relay"]) and relay_of(_owner(row)) is not None
 
 
 def relay_on(row):
-    """这台设备现在实际走不走中转：勾了，且中转机在线。"""
-    return relay_wanted(row) and relay_alive()
+    """这台设备现在实际走不走中转：勾了，且机主的中转机在线。"""
+    return relay_wanted(row) and relay_alive(_owner(row))
 
 
 def sip_target(row):
-    """下发给网关的 SIP 地址：经中转时是中转机 IP，否则是所选节点。"""
-    return VOICE_RELAY_HOST if relay_on(row) else row["sip_server"]
+    """下发给网关的 SIP 地址：经中转时是机主中转机的 IP，否则是所选节点。"""
+    return relay_of(_owner(row))["host"] if relay_on(row) else row["sip_server"]
 
 
 def sip_host_matches(row):
     """网关上报的注册地址是否就是该连的地址（节点 + 是否经中转都对上）。"""
     if relay_on(row):
-        return row["sip_host"] == VOICE_RELAY_HOST
-    return row["sip_host"] != VOICE_RELAY_HOST and voice_route_of(row["sip_host"]) == voice_route_of(row["sip_server"])
+        return row["sip_host"] == relay_of(_owner(row))["host"]
+    return row["sip_host"] not in relay_hosts() and voice_route_of(row["sip_host"]) == voice_route_of(row["sip_server"])
 
 
 def relay_endpoints(db):
-    """经阿里云中转的网关端点 → 中转 IP（节点据此给端点设 media_address）。中转机掉线时为空（改回直连）。"""
-    if not VOICE_RELAY_HOST or not relay_alive():
-        return {}
-    return {row["sip_endpoint"]: VOICE_RELAY_HOST for row in db.execute(
-        "SELECT sip_endpoint FROM device WHERE sip_endpoint IS NOT NULL AND voice_relay=1")}
+    """经中转的网关端点 → 机主中转机的 IP（节点据此给端点设 media_address）。中转机掉线的不列（改回直连）。"""
+    result = {}
+    for row in db.execute("SELECT sip_endpoint, owner_id FROM device WHERE sip_endpoint IS NOT NULL AND voice_relay=1"):
+        if relay_alive(row["owner_id"]):
+            result[row["sip_endpoint"]] = relay_of(row["owner_id"])["host"]
+    return result
 
 
-def relay_map(db):
-    """给中转机的对照表：SIP 用户名（网关端点）→ 它选的节点；以及全部节点。不含任何密码。"""
+def relay_map(db, owner):
+    """给中转机的对照表：这个账号勾了中转的网关端点（SIP 用户名）→ 它选的节点；以及全部节点。不含任何密码。"""
     endpoints = {}
     for row in db.execute("SELECT id, name, sip_endpoint, sip_server FROM device "
-                          "WHERE sip_endpoint IS NOT NULL AND voice_relay=1"):
+                          "WHERE sip_endpoint IS NOT NULL AND voice_relay=1 AND owner_id=?", (int(owner),)):
         endpoints[row["sip_endpoint"]] = dict(node=VOICE_ROUTES[voice_route_of(row["sip_server"])],
                                               route=voice_route_of(row["sip_server"]),
                                               name=row["name"] or ("SIM%d" % row["id"]))
@@ -438,7 +511,7 @@ def check_route_switch(db, device, now=None):
     只切回一次：原线路也连不上时不会来回切。返回切回时失败的线路名，其余情况返回 None。
     """
     now = time.time() if now is None else now
-    row = db.execute("SELECT sip_server,voice_relay,sip_up,sip_host,route_prev,relay_prev,route_wait_since "
+    row = db.execute("SELECT sip_server,voice_relay,owner_id,sip_up,sip_host,route_prev,relay_prev,route_wait_since "
                      "FROM device WHERE id=?", (device,)).fetchone()
     if not row or not row["route_prev"]:
         return None
@@ -454,7 +527,7 @@ def check_route_switch(db, device, now=None):
         return None
     failed = voice_route_of(row["sip_server"])
     if voice_route_of(row["route_prev"]) == failed and bool(row["relay_prev"]) != bool(row["voice_relay"]):
-        failed = "阿里云中转"   # 只是开关中转没连上
+        failed = "中转"   # 只是开关中转没连上
     db.execute("UPDATE device SET sip_server=?,voice_relay=?,route_prev=NULL,relay_prev=NULL,route_wait_since=NULL,"
                "route_failed=?,route_failed_at=? WHERE id=?",
                (row["route_prev"], int(bool(row["relay_prev"])), failed, now, device))
@@ -465,9 +538,9 @@ def select_voice_route(db, device, route, relay=None):
     """用户选节点 / 开关「经阿里云中转」（relay=None 表示不改）。返回中转开关有没有变。
 
     切回还在等待结果时的原设置，等于取消判定，不再反过来切。"""
-    row = db.execute("SELECT sip_server,voice_relay,route_prev,relay_prev FROM device WHERE id=?", (device,)).fetchone()
+    row = db.execute("SELECT sip_server,voice_relay,owner_id,route_prev,relay_prev FROM device WHERE id=?", (device,)).fetchone()
     current, current_relay = voice_route_of(row["sip_server"]), relay_wanted(row)
-    relay = current_relay if relay is None else bool(relay and VOICE_RELAY_HOST)
+    relay = current_relay if relay is None else bool(relay and relay_of(row["owner_id"]))
     if route == current and relay == current_relay:
         # HTTP 重试/重复点击不能重置正在进行的 180 秒超时。
         return False
@@ -679,7 +752,7 @@ def list_devices(db, now=None, owner_id=None):
     items = []
     # 只列「已绑定到本账户」的设备；未认领的（claimed=0）不出现，
     # 等 App 用「IMEI + 手机号」认领后才成为一张 SIM。
-    sql = ("SELECT id,log_gen,name,location,capabilities,seen,version,sim_mcc,mnc,own,imei,sip_endpoint,dial_prefix,ota_state,sip_server,voice_relay,sip_up,sip_host,sip_state_at,route_failed,route_failed_at "
+    sql = ("SELECT id,log_gen,name,location,capabilities,seen,version,sim_mcc,mnc,own,imei,sip_endpoint,dial_prefix,ota_state,sip_server,voice_relay,owner_id,sip_up,sip_host,sip_state_at,route_failed,route_failed_at "
            ",net,model,update_requested_at,reboot_requested_at,sim_type,net_caps,bridge_os,wifi_ssid,wifi_password,wifi_rev,wifi_applied_rev,route_test,route_test_at"
            ",wifi_rssi,cell_usage,net_api,log_until,egress_ip,egress_asn,egress_cc,egress_name"
            ",quiet_fly,quiet_fly_at"
@@ -701,9 +774,10 @@ def list_devices(db, now=None, owner_id=None):
                           route=voice_route_of(row["sip_server"]),
                           routes=voice_routes_for(row["sip_endpoint"]),
                           sip_host=VOICE_ROUTES[voice_route_of(row["sip_server"])],
-                          # 经阿里云中转（北京）：每台设备自己勾；relay_available=主控配了中转机才显示勾选框。
-                          relay=relay_wanted(row), relay_available=bool(VOICE_RELAY_HOST),
-                          relay_down=relay_wanted(row) and not relay_alive(),
+                          # 经中转：每台设备自己勾；relay_available=机主登录过中转程序才显示勾选框，relay_name=中转机名字。
+                          relay=relay_wanted(row), relay_available=relay_of(row["owner_id"]) is not None,
+                          relay_name=(relay_of(row["owner_id"]) or {}).get("name") or None,
+                          relay_down=relay_wanted(row) and not relay_alive(row["owner_id"]),
                           route_ready=voice_route_ready(row, bool(row["seen"] and now - row["seen"] < 90)),
                           # 刚因为连不上而自动切回时，这里是连不上的线路名，App 据此提示。
                           route_failed=row["route_failed"] if row["route_failed_at"]
@@ -1708,8 +1782,8 @@ def quiet_watch(path, voice_root, now=None):
             enqueue_telegram(voice_root, ident, text, row["owner_id"])
 
 def relay_watch_loop(path, voice_root, owner_id):
-    """中转机超时就重写节点策略（去掉 media_address），板子下次心跳拿到直连地址。恢复由 /v1/relay/map 处理。"""
-    RELAY_STATE["alive"] = relay_alive()
+    """有中转机超时就重写节点策略（去掉 media_address），板子下次心跳拿到直连地址。恢复由 /v1/relay/map 处理。"""
+    relay_check_down()
     while True:
         time.sleep(15)
         try:
@@ -2158,12 +2232,22 @@ def init(path, owner_email=None):
         net_mode.migrate(db)
         # 诊断日志（2.3.0 起）：开关列和日志表。
         device_log.migrate(db)
-        db.execute("CREATE TABLE IF NOT EXISTS relay_state (id INTEGER PRIMARY KEY CHECK (id=1), seen REAL)")
-        seen = db.execute("SELECT seen FROM relay_state WHERE id=1").fetchone()
-        if seen and seen[0]:
-            RELAY_STATE["seen"] = max(RELAY_STATE["seen"], float(seen[0]))
+        db.execute("CREATE TABLE IF NOT EXISTS relay (owner_id INTEGER PRIMARY KEY, host TEXT NOT NULL, seen REAL, "
+                   "name TEXT, version TEXT)")
+        # 老配置（site_config 写死一台中转机 + relay_state 心跳）：迁成管理员账号（id 最小的 admin）的中转机。
+        legacy = _relay_host(SITE)
+        if legacy and not db.execute("SELECT 1 FROM relay").fetchone():
+            admin = db.execute("SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1").fetchone() \
+                if db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").fetchone() else None
+            if admin:
+                seen = None
+                if db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='relay_state'").fetchone():
+                    seen = (db.execute("SELECT seen FROM relay_state WHERE id=1").fetchone() or [None])[0]
+                db.execute("INSERT INTO relay(owner_id,host,seen,name) VALUES(?,?,?,?)",
+                           (int(admin[0]), legacy, seen or 0.0, "中转"))
+        relay_load(db)
         # 第一版把中转做成了一条线路（sip_server=中转 IP）：改成「所选节点 = 香港 + 勾中转」。
-        relay_ips = {VOICE_RELAY_HOST} if VOICE_RELAY_HOST else set()
+        relay_ips = set(relay_hosts())
         for info in (SITE.get("voice_relays") or {}).values():
             if isinstance(info, dict) and info.get("host"):
                 relay_ips.add(str(info["host"]))
@@ -3095,6 +3179,13 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                 self.reply(200, dict(token=token, email=user["email"], role=user["role"], expires_at=expires,
                                      deletion_purge_at=deletion_purge_at(db, int(user["id"]))))
                 return
+            if self.path == "/v1/auth/relay-logout":
+                # 中转程序退出登录：删掉这个账号的中转机，勾了中转的板子改回直连所选节点。
+                removed = relay_remove(db, int(self.user_id))
+                db.commit()
+                if removed:
+                    write_policy(path, voice_root, owner_id)
+                self.reply(200, {"ok": True}); return
             if self.path == "/v1/auth/logout":
                 if self.auth_kind == "session" and self.bearer:
                     auth.revoke_session(db, self.bearer)
@@ -3278,24 +3369,49 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
             self.end_headers()
             self.wfile.write(raw)
 
+        def relay_map_request(self):
+            """中转程序每 20 秒来拿对照表，同时登记自己（账号登录，和 App 一样）。
+
+            带登录 token：中转机算在这个账号名下，地址取 ?ip=（手动填的公网 IPv4）或来访 IP。
+            不带 token：只认已登记过的中转机 IP（老版本中转程序），算在那台的账号名下。"""
+            client = auth.client_ip(self.headers, "")
+            query = parse_qs(urlsplit(self.path).query)
+            if self.headers.get("Authorization"):
+                if not self.authorized():
+                    return
+                if self.user_id is None:
+                    self.reply(403, {"error": "请用账号的邮箱和密码登录"}); return
+                owner = int(self.user_id)
+                wanted = (query.get("ip") or [""])[0].strip()
+                host = wanted or client
+                if not public_ipv4(host):
+                    self.reply(400, {"error": "拿不到这台中转机的公网 IPv4（%s）：请在中转程序里手动填写公网 IP" % (wanted or client)})
+                    return
+            else:
+                matches = [owner for owner, info in list(RELAYS.items()) if info["host"] == client]
+                if not matches:
+                    self.reply(404, {}); return
+                owner, host = matches[0], client
+            name = (query.get("name") or [""])[0].strip()
+            version = (query.get("version") or [""])[0].strip()
+            with connect(path) as db:
+                if not name:
+                    name = (relay_of(owner) or {}).get("name") or ""
+                changed = relay_register(db, owner, host, name, version)
+                result = relay_map(db, owner)
+                db.commit()
+            if changed:
+                print("RELAY_UP owner=%d" % owner, flush=True)
+                write_policy(path, voice_root, owner_id)
+            result.update(interval=20, host=host, name=name)
+            self.reply(200, result)
+
         def do_GET(self):
             if urlsplit(self.path).path == "/v1/privacy":
                 self.privacy_page()
                 return
-            # 阿里云中转机拿对照表：不用账号，只认中转机的 IP（nginx 填的 X-Real-IP，18443 入口只放行它）。
             if urlsplit(self.path).path == "/v1/relay/map":
-                if not VOICE_RELAY_HOST or auth.client_ip(self.headers, "") != VOICE_RELAY_HOST:
-                    self.reply(404, {}); return
-                with connect(path) as db:
-                    recovered = relay_mark_seen(db)
-                    RELAY_STATE["alive"] = True
-                    result = relay_map(db)
-                    db.commit()
-                if recovered:
-                    print("RELAY_UP", flush=True)
-                    write_policy(path, voice_root, owner_id)
-                result["interval"] = 20
-                self.reply(200, result)
+                self.relay_map_request()
                 return
             if not self.authorized():
                 return
@@ -4056,9 +4172,9 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                             relay = data.get("relay")
                             if relay is not None and not isinstance(relay, bool):
                                 raise ValueError("中转开关无效")
-                            if relay and not VOICE_RELAY_HOST:
-                                raise ValueError("服务器没有配置阿里云中转")
-                            row = db.execute("SELECT sip_endpoint FROM device WHERE id=?", (target,)).fetchone()
+                            row = db.execute("SELECT sip_endpoint, owner_id FROM device WHERE id=?", (target,)).fetchone()
+                            if relay and not relay_of(row["owner_id"] if row else None):
+                                raise ValueError("还没有中转机：先在中转程序里用这个账号登录")
                             if route not in voice_routes_for(row["sip_endpoint"] if row else None):
                                 raise ValueError("线路无效")
                             select_voice_route(db, target, route, relay)
@@ -4066,8 +4182,8 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                             # 中转线路靠策略里的 relay_endpoints 让节点改语音地址：切线路要马上同步。
                             write_policy(path, voice_root, owner_id)
                             self.reply(200, dict(ok=True, route=route, sip_host=VOICE_ROUTES[route],
-                                                 relay=bool(VOICE_RELAY_HOST and db.execute(
-                                                     "SELECT voice_relay FROM device WHERE id=?", (target,)).fetchone()[0])))
+                                                 relay=relay_wanted(db.execute(
+                                                     "SELECT voice_relay, owner_id FROM device WHERE id=?", (target,)).fetchone())))
                             return
                         # /v1/devices/{id}/route-test：App 手动测速。板子收到后测 10 秒，结果照常经 route-test 上报。
                         # 15 秒内重复点不重新计时；requested_at 是服务器时间，App 拿它判断结果是不是这次测的。
@@ -4468,7 +4584,7 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                 claim_row = db.execute("SELECT claimed, claim_code, claim_code_at FROM device WHERE id=?",
                                        (device,)).fetchone()
                 claim_code_out = None
-                sip_server_row = db.execute("SELECT sip_server,voice_relay FROM device WHERE id=?", (device,)).fetchone()
+                sip_server_row = db.execute("SELECT sip_server,voice_relay,owner_id FROM device WHERE id=?", (device,)).fetchone()
                 if claim_row and (claim_row["claimed"] in (0, None)):
                     want = data.get("claim_code_hash")
                     if isinstance(want, str) and re.fullmatch(r"[0-9a-fA-F]{64}", want):
@@ -4534,7 +4650,7 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                         item = claim_command()
                         # 用户刚切了线路：不等这轮心跳挂满，立刻把新地址告诉网关。
                         # 用户刚点了重启：同样立刻结束挂起，让下一段响应把 reboot 带回去。
-                        latest = db.execute("SELECT sip_server,voice_relay,reboot_requested_at,route_test_requested_at "
+                        latest = db.execute("SELECT sip_server,voice_relay,owner_id,reboot_requested_at,route_test_requested_at "
                                             "FROM device WHERE id=?", (device,)).fetchone()
                         changed = latest and sip_server_row and sip_target(latest) != sip_target(sip_server_row)
                         reboot_waiting = bool(latest and latest["reboot_requested_at"])
@@ -4862,8 +4978,7 @@ if __name__ == "__main__":
     threading.Thread(target=account_purge_loop, args=(path, voice_root, owner_id), daemon=True).start()
     threading.Thread(target=registration_watch_loop, args=(path,), daemon=True).start()
     threading.Thread(target=quiet_watch_loop, args=(path, voice_root), daemon=True).start()
-    if VOICE_RELAY_HOST:
-        threading.Thread(target=relay_watch_loop, args=(path, voice_root, owner_id), daemon=True).start()
+    threading.Thread(target=relay_watch_loop, args=(path, voice_root, owner_id), daemon=True).start()
     try:
         LINK_HUB = device_link.LinkHub(path)
         LINK_HUB.target = sip_target   # 长连接推送的线路也要考虑阿里云中转（含中转机掉线时自动直连）

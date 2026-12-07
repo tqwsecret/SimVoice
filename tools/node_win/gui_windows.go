@@ -4,6 +4,7 @@ package main
 
 // 状态窗口：第一次打开自动安装（复制到 ProgramData、放行防火墙、建开机计划任务并启动、清掉旧版国内节点），
 // 之后看状态（主控连接、每块板子的路径）、开关「开机自动启动」、启动 / 停止后台转发。关掉窗口不影响转发。
+// 账号：和手机 App 一样填服务器地址、邮箱、密码登录（密码不保存）；登录后后台转发自动改用这个账号连主控。
 
 import (
 	"bytes"
@@ -238,12 +239,12 @@ func nodeLabel(route string) string {
 // 每块板子一行：SIM1（1101）：板子 → 北京 → HK 节点（hk1.…）→ 主控 US1　● 12 秒前来过
 func boardLines(st status) string {
 	if len(st.Boards) == 0 {
-		return "（还没有板子勾「经阿里云中转」。在 App 里打开设备 → 语音线路 → 勾上即可。）"
+		return "（还没有板子勾「经中转」。在 App 里打开设备 → 语音线路 → 勾上即可。）"
 	}
 	var lines []string
 	now := time.Now().Unix()
 	for _, b := range st.Boards {
-		path := "板子 → 北京 → " + nodeLabel(b.Route) + "（" + b.Node + "）"
+		path := "板子 → 中转 → " + nodeLabel(b.Route) + "（" + b.Node + "）"
 		if b.Route != "us1" {
 			path += " → 主控 US1"
 		}
@@ -266,8 +267,33 @@ func runGUI() {
 	var autoBox *walk.CheckBox
 	var startBtn, stopBtn *walk.PushButton
 	var boardView, logView *walk.TextEdit
+	var serverEdit, emailEdit, passEdit, nameEdit, ipEdit *walk.LineEdit
+	var accountLabel *walk.Label
+	var loginBtn, logoutBtn *walk.PushButton
 	lastLog, lastBoards := "", ""
 	note := "正在检查安装…"
+	loggingIn := false
+
+	// 账号区：已登录就显示账号、锁住输入框；没登录就可以填。
+	showAccount := func() {
+		a, err := loadAccount(dataDir())
+		logged := err == nil
+		if logged {
+			accountLabel.SetText(fmt.Sprintf("● 已登录：%s（%s）  中转机名字：%s", a.Email, a.Server, a.Name))
+			accountLabel.SetTextColor(walk.RGB(0, 140, 60))
+		} else if os.IsNotExist(err) {
+			accountLabel.SetText("○ 还没登录：填上和手机 App 一样的服务器地址、邮箱和密码，点「登录」")
+			accountLabel.SetTextColor(walk.RGB(200, 120, 0))
+		} else {
+			accountLabel.SetText("○ " + err.Error())
+			accountLabel.SetTextColor(walk.RGB(200, 40, 40))
+		}
+		for _, e := range []*walk.LineEdit{serverEdit, emailEdit, passEdit, nameEdit, ipEdit} {
+			e.SetEnabled(!logged && !loggingIn)
+		}
+		loginBtn.SetEnabled(!logged && !loggingIn)
+		logoutBtn.SetEnabled(logged && !loggingIn)
+	}
 
 	refresh := func() {
 		st, running := readStatus()
@@ -277,7 +303,7 @@ func runGUI() {
 			stateLabel.SetTextColor(walk.RGB(0, 140, 60))
 			switch {
 			case st.MasterOK:
-				masterLabel.SetText(fmt.Sprintf("● 已连接主控 US1（%s）· 已收到配置：%d 块板子经北京中转", st.Master, len(st.Boards)))
+				masterLabel.SetText(fmt.Sprintf("● 已连接主控（%s）· 已收到配置：%d 块板子经这台中转", st.Master, len(st.Boards)))
 				masterLabel.SetTextColor(walk.RGB(0, 140, 60))
 			case st.MasterAt > 0:
 				masterLabel.SetText(fmt.Sprintf("○ 连不上主控（%s），沿用 %s前收到的配置继续转发", st.MasterErr, ago(time.Now().Unix()-st.MasterAt)))
@@ -304,6 +330,12 @@ func runGUI() {
 		if boards != lastBoards {
 			lastBoards = boards
 			boardView.SetText(boards)
+		}
+		if running && st.Account != "" && st.Host != "" && st.MasterOK {
+			masterLabel.SetText(fmt.Sprintf("● 已连接主控（%s）· 本机公网 IP %s · %d 块板子经这台中转", st.Master, st.Host, len(st.Boards)))
+		}
+		if !loggingIn {
+			showAccount()
 		}
 		startBtn.SetEnabled(!running)
 		stopBtn.SetEnabled(running)
@@ -334,12 +366,53 @@ func runGUI() {
 	err := MainWindow{
 		AssignTo: &mw,
 		Title:    appTitle,
-		Size:     Size{Width: 760, Height: 620},
+		Size:     Size{Width: 780, Height: 760},
 		MinSize:  Size{Width: 560, Height: 480},
 		Font:     Font{Family: "Microsoft YaHei UI", PointSize: 10},
 		Layout:   VBox{},
 		Children: []Widget{
-			Label{Text: "北京只负责把通话转给各板子选的节点。选哪个节点、勾不勾「经阿里云中转」，都在 App 里设置；主控只有 US1。"},
+			Label{Text: "这台只负责把通话转给各板子选的节点。选哪个节点、勾不勾「经中转」，都在手机 App 里设置。"},
+			GroupBox{
+				Title:  "账号（和手机 App 一样）",
+				Layout: Grid{Columns: 4},
+				Children: []Widget{
+					Label{Text: "服务器地址："}, LineEdit{AssignTo: &serverEdit, Text: defaultServer, ColumnSpan: 3},
+					Label{Text: "邮箱："}, LineEdit{AssignTo: &emailEdit},
+					Label{Text: "密码："}, LineEdit{AssignTo: &passEdit, PasswordMode: true},
+					Label{Text: "中转机名字："}, LineEdit{AssignTo: &nameEdit, Text: "阿里云北京", ToolTipText: "App 里显示为「经中转（名字）」"},
+					Label{Text: "公网 IP："}, LineEdit{AssignTo: &ipEdit, CueBanner: "一般留空（自动识别）", ToolTipText: "云服务器的公网 IPv4；留空时主控按这台机器连过来的 IP 认"},
+					Label{AssignTo: &accountLabel, Text: "…", ColumnSpan: 2},
+					PushButton{AssignTo: &loginBtn, Text: "登录", OnClicked: func() {
+						server, email, password := serverEdit.Text(), emailEdit.Text(), passEdit.Text()
+						name, ip := nameEdit.Text(), ipEdit.Text()
+						loggingIn = true
+						accountLabel.SetText("正在登录…")
+						showAccount()
+						go func() {
+							a, m, err := login(server, email, password, name, ip)
+							if err == nil {
+								err = saveAccount(dataDir(), a)
+							}
+							mw.Synchronize(func() {
+								loggingIn = false
+								passEdit.SetText("")
+								if err != nil {
+									note = "登录失败：" + err.Error()
+								} else {
+									note = fmt.Sprintf("登录成功：主控认定本机公网 IP %s，现有 %d 块板子勾了经中转", m.Host, len(m.Endpoints))
+								}
+								refresh()
+							})
+						}()
+					}},
+					PushButton{AssignTo: &logoutBtn, Text: "退出登录", OnClicked: func() {
+						if walk.MsgBox(mw, "退出登录", "退出后主控会删掉这台中转机，这个账号勾了「经中转」的板子改回直连所选节点。确定退出？",
+							walk.MsgBoxYesNo|walk.MsgBoxIconWarning) == walk.DlgCmdYes {
+							busy(func() error { return logout(dataDir()) }, "已退出登录")
+						}
+					}},
+				},
+			},
 			GroupBox{
 				Title:  "状态",
 				Layout: Grid{Columns: 2},
@@ -351,7 +424,7 @@ func runGUI() {
 				},
 			},
 			GroupBox{
-				Title:  "经北京中转的板子（板子 → 北京 → 节点 → 主控）",
+				Title:  "经这台中转的板子（板子 → 中转 → 节点 → 主控）",
 				Layout: VBox{},
 				Children: []Widget{
 					TextEdit{AssignTo: &boardView, ReadOnly: true, VScroll: true, MinSize: Size{Height: 90}, MaxSize: Size{Height: 140}},
@@ -396,6 +469,12 @@ func runGUI() {
 	if err != nil {
 		walk.MsgBox(nil, appTitle, "窗口打不开："+err.Error(), walk.MsgBoxIconError)
 		return
+	}
+	if a, err := loadAccount(dataDir()); err == nil {
+		serverEdit.SetText(a.Server)
+		emailEdit.SetText(a.Email)
+		nameEdit.SetText(a.Name)
+		ipEdit.SetText(a.PublicIP)
 	}
 	refresh()
 	go func() {

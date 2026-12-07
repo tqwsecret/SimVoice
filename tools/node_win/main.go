@@ -5,7 +5,7 @@
 //
 //	板子 ──▶ 北京（本程序）──▶ 板子选的节点 ──▶ 主控 US1
 //
-// 哪块板子走哪个节点由主控决定：本程序每 20 秒向主控拿一次对照表（不用账号密钥，主控只认本机 IP），
+// 哪块板子走哪个节点由主控决定：本程序用账号登录（和手机 App 一样填服务器地址、邮箱、密码），每 20 秒向主控拿一次对照表，
 // 同时也是心跳——本程序停了超过 3 分钟，主控会让这些板子自动改回直连节点，恢复后再自动切回来。
 // 节点给勾了中转的板子设 media_address=本机 IP，板子才会把声音发到这里。
 //
@@ -29,7 +29,7 @@ import (
 	"time"
 )
 
-const version = "2.0.0"
+const version = "3.0.0"
 
 // 运行状态：后台进程每 5 秒写一次，窗口读它显示。
 type status struct {
@@ -39,7 +39,10 @@ type status struct {
 	MasterOK  bool              `json:"master_ok"`
 	MasterAt  int64             `json:"master_at"`
 	MasterErr string            `json:"master_err,omitempty"`
-	Master    string            `json:"master"` // 主控域名
+	Master    string            `json:"master"`            // 主控域名
+	Account   string            `json:"account,omitempty"` // 已登录的「邮箱 @ 服务器」
+	Name      string            `json:"name,omitempty"`    // 主控记下的中转机名字
+	Host      string            `json:"host,omitempty"`    // 主控认定的本机公网 IP
 	Nodes     map[string]string `json:"nodes"`  // 线路名 → 节点域名
 	Boards    []board           `json:"boards"`
 	Sessions  int64             `json:"sessions"`
@@ -132,8 +135,8 @@ func runBackground(console bool) {
 		}
 		st.Updated = now.Unix()
 		var m masterMap
-		st.MasterOK, st.MasterAt, st.MasterErr, m = link.state()
-		st.Master, st.Nodes = m.Master, m.Nodes
+		st.MasterOK, st.MasterAt, st.MasterErr, m, st.Account = link.state()
+		st.Master, st.Nodes, st.Name, st.Host = m.Master, m.Nodes, m.Name, m.Host
 		st.Boards = rt.snapshot()
 		sort.Slice(st.Boards, func(i, j int) bool { return st.Boards[i].Name < st.Boards[j].Name })
 		st.Sessions = r.sessions.Load()

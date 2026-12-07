@@ -104,8 +104,9 @@ class DeviceTests(unittest.TestCase):
             self.assertEqual(server.voice_route_of("hk.example.test"), "hk")
             self.assertEqual(server.voice_route_of("unknown.example.test"), "us1")
 
-    def relay_map(self, ip):
-        raw = (f"GET /v1/relay/map HTTP/1.0\r\nX-Real-IP: {ip}\r\n\r\n").encode()
+    def relay_map(self, ip, token=None, query=""):
+        auth = f"Authorization: Bearer {token}\r\n" if token else ""
+        raw = (f"GET /v1/relay/map{query} HTTP/1.0\r\nX-Real-IP: {ip}\r\n{auth}\r\n").encode()
 
         class Connection:
             output = bytearray()
@@ -121,32 +122,50 @@ class DeviceTests(unittest.TestCase):
         headers, response = bytes(connection.output).split(b"\r\n\r\n", 1)
         return int(headers.split()[1]), json.loads(response)
 
+    def owner_of(self, device):
+        db = sqlite3.connect(self.path)
+        owner = db.execute("SELECT owner_id FROM device WHERE id=?", (device,)).fetchone()[0]
+        db.close()
+        return owner
+
     def test_relay_switch(self):
-        """经阿里云中转：每台设备选节点 + 勾中转；板子拿中转 IP，App 照旧连节点；中转机掉线自动改回直连。"""
+        """经中转：中转程序用账号登录后登记成这个账号的中转机；设备选节点 + 勾中转；板子拿中转 IP，App 照旧连节点；
+        中转机掉线自动改回直连，回来自动切回；中转程序退出登录后板子直连。"""
         from unittest import mock
         routes = dict(server.VOICE_ROUTES, hk="hk.example.test")
         relay_ip = "203.0.113.50"
         with mock.patch.object(server, "VOICE_ROUTES", routes), \
-                mock.patch.object(server, "VOICE_RELAY_HOST", relay_ip), \
-                mock.patch.dict(server.RELAY_STATE, seen=0.0, alive=None), \
                 mock.patch.object(server, "RETIRED_VOICE_HOSTS", ()):
             server.init(self.path)
             db = sqlite3.connect(self.path)
             db.execute("UPDATE device SET sip_endpoint='1101' WHERE id=1")
             db.commit(); db.close()
+            owner = self.owner_of(1)
             item = lambda: next(x for x in self.call("devices")[1]["items"] if x["id"] == 1)
             poll = lambda: self.call("device/poll", {"ready": True}, token=self.legacy_token)[1]["sip_server"]
             policy = lambda: server._policy_data(self.db_row(), 1)["relay_endpoints"]
             self.assertNotIn("cn", item()["routes"])          # 节点列表不变，中转不是一条线路
+            self.assertFalse(item()["relay_available"])        # 还没有中转机：不显示勾选框
+            self.assertEqual(self.call("devices/1/route", {"route": "us1", "relay": True})[0], 400)
+            self.assertEqual(self.relay_map(relay_ip)[0], 404)                       # 没登录、也没登记过
+            self.assertEqual(self.relay_map(relay_ip, "bad-token-xxxxxxxxxxxxxxxx")[0], 401)
+            # 局域网地址不能当中转地址；手动填公网 IP 可以
+            self.assertEqual(self.relay_map("10.0.0.5", self.app_token)[0], 400)
+            status, body = self.relay_map("10.0.0.5", self.app_token, "?ip=198.51.100.77&name=x")
+            self.assertEqual((status, body["host"]), (200, "198.51.100.77"))
+            status, body = self.relay_map(relay_ip, self.app_token, "?name=%E5%8C%97%E4%BA%AC&version=3.0.0")
+            self.assertEqual((status, body["host"], body["name"], body["interval"]), (200, relay_ip, "北京", 20))
+            self.assertEqual(server.relay_of(owner)["host"], relay_ip)
             self.assertTrue(item()["relay_available"])
-            self.assertEqual(self.relay_map("198.51.100.9")[0], 404)   # 只认中转机 IP
-            self.assertEqual(self.relay_map(relay_ip)[0], 200)         # 中转机在线
+            self.assertEqual(item()["relay_name"], "北京")
+            self.assertEqual(self.relay_map("198.51.100.9")[0], 404)   # 不带登录只认登记过的中转机 IP
+            self.assertEqual(self.relay_map(relay_ip)[0], 200)         # 老版本中转程序（不带登录）照常
             status, body = self.call("devices/1/route", {"route": "us2", "relay": True})
             self.assertEqual((status, body["sip_host"], body["relay"]), (200, "node2.example.test", True))
             self.assertEqual((item()["route"], item()["sip_host"], item()["relay"]), ("us2", "node2.example.test", True))
             self.assertEqual(poll(), relay_ip)                 # 板子连中转机
             self.assertEqual(policy(), {"1101": relay_ip})     # 节点把语音地址改成中转机
-            status, body = self.relay_map(relay_ip)
+            status, body = self.relay_map(relay_ip, self.app_token)
             self.assertEqual(body["endpoints"]["1101"]["node"], "node2.example.test")
             self.assertEqual(body["master"], server.VOICE_ROUTES["us1"])
             self.assertNotIn("password", json.dumps(body))
@@ -155,56 +174,69 @@ class DeviceTests(unittest.TestCase):
             # 换节点但保持中转：板子地址不变，对照表跟着换
             self.call("devices/1/route", {"route": "hk"})
             self.assertEqual((item()["route"], item()["relay"], poll()), ("hk", True, relay_ip))
-            self.assertEqual(self.relay_map(relay_ip)[1]["endpoints"]["1101"]["node"], "hk.example.test")
+            self.assertEqual(self.relay_map(relay_ip, self.app_token)[1]["endpoints"]["1101"]["node"], "hk.example.test")
             # 中转机 3 分钟没来：自动改回直连所选节点
-            server.RELAY_STATE["seen"] -= server.RELAY_DOWN_AFTER + 1
+            server.relay_check_down()
+            server.RELAYS[owner]["seen"] -= server.RELAY_DOWN_AFTER + 1
             self.assertTrue(server.relay_check_down())
+            self.assertFalse(server.relay_check_down())        # 只报一次
             self.assertEqual(poll(), "hk.example.test")
             self.assertEqual(policy(), {})
             self.assertTrue(item()["relay_down"])
             self.call("device/sip-state", {"sip_up": True, "sip_host": "hk.example.test"}, token=self.legacy_token)
             self.assertTrue(item()["route_ready"])
             # 回来了：自动切回中转
-            self.relay_map(relay_ip)
+            self.relay_map(relay_ip, self.app_token)
             self.assertEqual((poll(), policy()), (relay_ip, {"1101": relay_ip}))
+            # 重启后从库里恢复中转机
+            server.RELAYS.clear()
+            server.init(self.path)
+            self.assertEqual(poll(), relay_ip)
             # 取消勾选
             self.call("devices/1/route", {"route": "hk", "relay": False})
             self.assertEqual((poll(), policy(), item()["relay"]), ("hk.example.test", {}, False))
             self.assertEqual(self.call("devices/1/route", {"route": "hk", "relay": "yes"})[0], 400)
+            # 再勾上，然后中转程序退出登录：板子直连，勾选框消失
+            self.call("devices/1/route", {"route": "hk", "relay": True})
+            self.assertEqual(poll(), relay_ip)
+            self.assertEqual(self.call("auth/relay-logout", {})[0], 200)
+            self.assertEqual((poll(), policy(), item()["relay_available"]), ("hk.example.test", {}, False))
 
     def test_relay_switch_failure_reverts(self):
-        """勾了中转但 3 分钟没注册上：只撤回中转开关，节点不变，提示「阿里云中转」连不上。"""
-        from unittest import mock
+        """勾了中转但 3 分钟没注册上：只撤回中转开关，节点不变，提示「中转」连不上。"""
         relay_ip = "203.0.113.50"
-        with mock.patch.object(server, "VOICE_RELAY_HOST", relay_ip), \
-                mock.patch.dict(server.RELAY_STATE, seen=time.time(), alive=True):
-            db = sqlite3.connect(self.path)
-            db.execute("UPDATE device SET sip_endpoint='1101' WHERE id=1")
-            db.commit(); db.close()
-            self.call("devices/1/route", {"route": "us2"})
-            self.call("device/sip-state", {"sip_up": True, "sip_host": "node2.example.test"}, token=self.legacy_token)
-            self.call("devices/1/route", {"route": "us2", "relay": True})
-            db = sqlite3.connect(self.path); db.row_factory = sqlite3.Row
-            db.execute("UPDATE device SET sip_up=0,sip_host=? WHERE id=1", (relay_ip,))
-            self.assertIsNone(server.check_route_switch(db, 1, now=1000))
-            self.assertEqual(server.check_route_switch(db, 1, now=1000 + server.ROUTE_SWITCH_TIMEOUT + 1), "阿里云中转")
-            row = db.execute("SELECT sip_server,voice_relay FROM device WHERE id=1").fetchone()
-            self.assertEqual((row["sip_server"], row["voice_relay"]), ("node2.example.test", 0))
-            db.close()
+        db = sqlite3.connect(self.path)
+        db.execute("UPDATE device SET sip_endpoint='1101' WHERE id=1")
+        db.commit(); db.close()
+        self.assertEqual(self.relay_map(relay_ip, self.app_token)[0], 200)
+        self.call("devices/1/route", {"route": "us2"})
+        self.call("device/sip-state", {"sip_up": True, "sip_host": "node2.example.test"}, token=self.legacy_token)
+        self.call("devices/1/route", {"route": "us2", "relay": True})
+        db = sqlite3.connect(self.path); db.row_factory = sqlite3.Row
+        db.execute("UPDATE device SET sip_up=0,sip_host=? WHERE id=1", (relay_ip,))
+        self.assertIsNone(server.check_route_switch(db, 1, now=1000))
+        self.assertEqual(server.check_route_switch(db, 1, now=1000 + server.ROUTE_SWITCH_TIMEOUT + 1), "中转")
+        row = db.execute("SELECT sip_server,voice_relay FROM device WHERE id=1").fetchone()
+        self.assertEqual((row["sip_server"], row["voice_relay"]), ("node2.example.test", 0))
+        db.close()
 
     def test_first_version_cn_route_migrates(self):
-        """第一版的 cn 线路（sip_server=中转 IP）启动时改成「香港 + 勾中转」。"""
+        """老配置：site_config 写死的中转机迁成管理员的中转机；第一版的 cn 线路（sip_server=中转 IP）改成「香港 + 勾中转」。"""
         from unittest import mock
         routes = dict(server.VOICE_ROUTES, hk="hk.example.test")
         db = sqlite3.connect(self.path)
         db.execute("UPDATE device SET sip_server='203.0.113.50' WHERE id=1")
+        has_admin = db.execute("SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1").fetchone()
+        if not has_admin:
+            db.execute("INSERT INTO users(email,password_hash,role,created_at,disabled) VALUES('a@example.test','x','admin',0,0)")
         db.commit(); db.close()
         with mock.patch.object(server, "VOICE_ROUTES", routes), \
-                mock.patch.object(server, "VOICE_RELAY_HOST", "203.0.113.50"):
+                mock.patch.dict(server.SITE, {"voice_relay": {"host": "203.0.113.50"}}):
             server.init(self.path)
         db = sqlite3.connect(self.path)
         self.assertEqual(db.execute("SELECT sip_server,voice_relay FROM device WHERE id=1").fetchone(),
                          ("hk.example.test", 1))
+        self.assertEqual(db.execute("SELECT host FROM relay").fetchone(), ("203.0.113.50",))
         db.close()
 
     def db_row(self):

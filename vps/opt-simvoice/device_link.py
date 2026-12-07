@@ -305,12 +305,12 @@ class LinkHub:
                 "SELECT id FROM device WHERE wifi_rev IS NOT NULL AND wifi_rev IS NOT wifi_applied_rev "
                 "AND ','||COALESCE(net_caps,'')||',' LIKE '%,wifi,%'")}
             try:
-                rows = db.execute("SELECT id, sip_server, voice_relay FROM device WHERE id IN (%s)" % marks,
+                rows = db.execute("SELECT id, sip_server, voice_relay, owner_id FROM device WHERE id IN (%s)" % marks,
                                   tuple(links)).fetchall()
             except sqlite3.OperationalError:   # 老库还没有 voice_relay 列
-                rows = db.execute("SELECT id, sip_server, 0 AS voice_relay FROM device WHERE id IN (%s)" % marks,
+                rows = db.execute("SELECT id, sip_server, 0 AS voice_relay, NULL AS owner_id FROM device WHERE id IN (%s)" % marks,
                                   tuple(links)).fetchall()
-            servers = {row[0]: self.target({"sip_server": row[1], "voice_relay": row[2]}) for row in rows}
+            servers = {row[0]: self.target({"sip_server": row[1], "voice_relay": row[2], "owner_id": row[3]}) for row in rows}
             tests = dict(db.execute("SELECT id, route_test_requested_at FROM device WHERE id IN (%s) "
                                     "AND route_test_requested_at > ?" % marks, tuple(links) + (time.time() - ROUTE_TEST_TTL,)))
         now = time.time()

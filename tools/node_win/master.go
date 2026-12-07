@@ -2,9 +2,12 @@ package main
 
 // 连主控：定时拿对照表（哪块板子勾了中转、各选的哪个节点）。
 //
-// 主控 /v1/relay/map 只认本机的公网 IP，走主控的中转入口（18443，私有 CA 证书，和板子走的 HTTPS 中转同一个），
-// 不需要任何账号或密钥。这台机器每来拿一次，主控就知道它还活着；超过 3 分钟没来，主控自动让板子改回直连节点，
-// 它恢复后再自动切回来。主控暂时连不上时沿用上次的对照表（存在 map.json），转发不受影响。
+// 两种方式：
+//   - 已登录（窗口里填服务器地址、邮箱、密码）：带登录 token 访问 {服务器}/v1/relay/map。主控把这台中转机记在
+//     这个账号名下（按来访 IP，或手动填的公网 IP），只把这个账号勾了「经中转」的板子交给它。任何人装自己的主控都能用。
+//   - 没登录（老版本升级上来）：走 relay.json 里的 master（18443，私有 CA），主控只认已登记的本机 IP。
+// 这台机器每来拿一次，主控就知道它还活着；超过 3 分钟没来，主控自动让板子改回直连节点，恢复后再自动切回来。
+// 主控暂时连不上时沿用上次的对照表（存在 map.json），转发不受影响。
 
 import (
 	"context"
@@ -32,6 +35,8 @@ type masterMap struct {
 	Nodes     map[string]string   `json:"nodes"` // 线路名 → 节点域名
 	Master    string              `json:"master"`
 	Interval  int                 `json:"interval"`
+	Host      string              `json:"host"` // 主控认定的本机公网 IP
+	Name      string              `json:"name"` // 主控记下的中转机名字
 }
 
 type masterLink struct {
@@ -40,12 +45,13 @@ type masterLink struct {
 	at      int64 // 最近一次拿到对照表（Unix 秒）
 	err     string
 	current masterMap
+	account string // 已登录的「邮箱 @ 服务器」，空 = 没登录
 }
 
-func (m *masterLink) state() (bool, int64, string, masterMap) {
+func (m *masterLink) state() (bool, int64, string, masterMap, string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.ok, m.at, m.err, m.current
+	return m.ok, m.at, m.err, m.current, m.account
 }
 
 func masterClient(cfg config) (*http.Client, error) {
@@ -98,19 +104,38 @@ func masterClient(cfg config) (*http.Client, error) {
 	return &http.Client{Transport: transport, Timeout: 20 * time.Second}, nil
 }
 
-func fetchMap(client *http.Client, cfg config) (masterMap, error) {
+func getMap(client *http.Client, endpoint, token string) (masterMap, error) {
 	var m masterMap
-	resp, err := client.Get(cfg.Master + "/v1/relay/map")
+	req, err := http.NewRequest("GET", endpoint, nil)
+	if err != nil {
+		return m, err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	req.Header.Set("User-Agent", "SimVoiceRelay/"+version)
+	resp, err := client.Do(req)
 	if err != nil {
 		return m, err
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != 200 {
-		if resp.StatusCode == 404 || resp.StatusCode == 403 {
-			return m, fmt.Errorf("主控不认这台机器（HTTP %d）：主控还没配置北京中转或本机 IP 变了", resp.StatusCode)
+		var reply struct {
+			Error string `json:"error"`
 		}
-		return m, fmt.Errorf("主控返回 HTTP %d", resp.StatusCode)
+		_ = json.Unmarshal(body, &reply)
+		switch {
+		case resp.StatusCode == 401 && token != "":
+			return m, &apiError{401, "登录已失效，请在窗口里重新登录"}
+		case reply.Error != "":
+			return m, &apiError{resp.StatusCode, reply.Error}
+		case token == "" && (resp.StatusCode == 404 || resp.StatusCode == 403):
+			return m, &apiError{resp.StatusCode, fmt.Sprintf("主控不认这台机器（HTTP %d）：请在窗口里用账号登录", resp.StatusCode)}
+		case resp.StatusCode == 404:
+			return m, &apiError{404, "这个服务器不支持中转（主控版本太旧？）"}
+		}
+		return m, &apiError{resp.StatusCode, fmt.Sprintf("主控返回 HTTP %d", resp.StatusCode)}
 	}
 	if err := json.Unmarshal(body, &m); err != nil {
 		return m, fmt.Errorf("对照表格式不对：%v", err)
@@ -119,6 +144,24 @@ func fetchMap(client *http.Client, cfg config) (masterMap, error) {
 		m.Endpoints = map[string]mapEntry{}
 	}
 	return m, nil
+}
+
+// 已登录：带 token 拿这个账号的对照表，顺带报上名字、版本、手动填的公网 IP（主控据此登记/更新这台中转机）。
+func fetchMap(client *http.Client, a *account) (masterMap, error) {
+	q := url.Values{}
+	q.Set("version", version)
+	if a.Name != "" {
+		q.Set("name", a.Name)
+	}
+	if a.PublicIP != "" {
+		q.Set("ip", a.PublicIP)
+	}
+	return getMap(client, a.Server+"/v1/relay/map?"+q.Encode(), a.token)
+}
+
+// 没登录（老方式）：主控按本机 IP 认。
+func fetchLegacyMap(client *http.Client, cfg config) (masterMap, error) {
+	return getMap(client, cfg.Master+"/v1/relay/map", "")
 }
 
 func describe(err error) string {
@@ -133,7 +176,7 @@ func describe(err error) string {
 }
 
 // 后台一直跑：先用上次存下的对照表，然后每 interval 秒（主控给，默认 20）拿一次；
-// 转发时遇到对照表里没有的板子会提前触发一次。
+// 转发时遇到对照表里没有的板子会提前触发一次；窗口里登录 / 退出（account.json 变了）也会马上重拿。
 func runMaster(cfg config, rt *router, dir string) *masterLink {
 	link := &masterLink{}
 	path := dir + string(os.PathSeparator) + "map.json"
@@ -145,17 +188,52 @@ func runMaster(cfg config, rt *router, dir string) *masterLink {
 			log.Printf("先用上次保存的对照表（%d 块板子）", len(m.Endpoints))
 		}
 	}
-	client, err := masterClient(cfg)
-	if err != nil {
-		link.err = err.Error()
-		log.Printf("连不了主控：%v", err)
-		return link
+	legacy, legacyErr := masterClient(cfg)
+	api := apiClient()
+	// account.json 的修改时间：变了就重新读
+	stamp := func() int64 {
+		if info, err := os.Stat(accountPath(dir)); err == nil {
+			return info.ModTime().UnixNano()
+		}
+		return 0
 	}
 	go func() {
 		wasOK := false
 		lastSaved := ""
+		var acct *account
+		acctStamp := int64(-1)
 		for {
-			m, err := fetchMap(client, cfg)
+			if s := stamp(); s != acctStamp {
+				acctStamp = s
+				acct = nil
+				label := ""
+				if s != 0 {
+					a, err := loadAccount(dir)
+					if err != nil {
+						log.Printf("读不了登录信息：%v", err)
+					} else {
+						acct = a
+						label = a.Email + " @ " + a.Server
+						log.Printf("用账号 %s 连接主控（中转机名字：%s）", label, a.Name)
+					}
+				} else if acctStamp != -1 {
+					log.Printf("没有登录账号，用老方式（按本机 IP）连接主控")
+				}
+				link.mu.Lock()
+				link.account, link.ok, link.at, link.err = label, false, 0, ""
+				link.mu.Unlock()
+				wasOK = false
+			}
+			var m masterMap
+			var err error
+			switch {
+			case acct != nil:
+				m, err = fetchMap(api, acct)
+			case legacyErr != nil:
+				err = legacyErr
+			default:
+				m, err = fetchLegacyMap(legacy, cfg)
+			}
 			now := time.Now().Unix()
 			if err == nil {
 				rt.apply(m.Endpoints)
@@ -168,7 +246,7 @@ func runMaster(cfg config, rt *router, dir string) *masterLink {
 				link.ok, link.at, link.err, link.current = true, now, "", m
 				link.mu.Unlock()
 				if !wasOK {
-					log.Printf("已连接主控，收到配置：%d 块板子经北京中转", len(m.Endpoints))
+					log.Printf("已连接主控，收到配置：%d 块板子经这台中转", len(m.Endpoints))
 				}
 				wasOK = true
 			} else {
@@ -191,10 +269,20 @@ func runMaster(cfg config, rt *router, dir string) *masterLink {
 			if err != nil {
 				interval = 10
 			}
-			select {
-			case <-time.After(time.Duration(interval) * time.Second):
-			case <-rt.refresh:
-				time.Sleep(5 * time.Second) // 最多 5 秒一次，合并一阵子里的多次触发
+			deadline := time.After(time.Duration(interval) * time.Second)
+		wait:
+			for {
+				select {
+				case <-deadline:
+					break wait
+				case <-rt.refresh:
+					time.Sleep(5 * time.Second) // 最多 5 秒一次，合并一阵子里的多次触发
+					break wait
+				case <-time.After(2 * time.Second):
+					if stamp() != acctStamp {
+						break wait
+					}
+				}
 			}
 		}
 	}()
