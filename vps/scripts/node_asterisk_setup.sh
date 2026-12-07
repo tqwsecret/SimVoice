@@ -118,6 +118,17 @@ else
   log "警告：取不到主控的隧道公钥（https://$MASTER/n/wstunnel.pub），App 暂时连不到本节点"
 fi
 
+# ---- 6.5 不加载老的 chan_sip：Ubuntu 的 Asterisk 20 默认还会加载它，它会抢走 /ws 上的 SIP 连接，
+#      App / 网页注册这台节点时一直「Wrong password」（2026-12-07 新香港节点踩到）。----
+MODS=/etc/asterisk/modules.conf
+if [ -f "$MODS" ] && ! grep -q '^noload => chan_sip.so' "$MODS"; then
+  if grep -q '^\[modules\]' "$MODS"; then sed -i '/^\[modules\]/a noload => chan_sip.so' "$MODS"; else printf '[modules]\nautoload=yes\nnoload => chan_sip.so\n' >> "$MODS"; fi
+  log "modules.conf 加上 noload => chan_sip.so"
+fi
+if systemctl is-active --quiet asterisk && asterisk -rx "module show like chan_sip" 2>/dev/null | grep -q '^chan_sip.so'; then
+  asterisk -rx "module unload chan_sip.so" >/dev/null 2>&1 && log "已卸载 chan_sip（App / 网页重连后生效）"
+fi
+
 # ---- 7. 生效 ----
 if systemctl is-active --quiet asterisk; then
   [ $DIALPLAN_CHANGED = 1 ] && asterisk -rx "dialplan reload" >/dev/null && log "拨号计划已重载"
