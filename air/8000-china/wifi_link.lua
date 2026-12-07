@@ -440,13 +440,21 @@ function M.start()
         local ok_mac, mac = pcall(wlan.getMac)
         local tail = (ok_mac and type(mac) == "string") and mac:gsub("[^%x]", ""):sub(-4):upper() or ""
         local name = "SimVoice" .. tail
-        pcall(wlan.hostname, 0, name)
-        local _, now = pcall(wlan.hostname, 0)
+        -- 适配器序号用 socket.LWIP_STA（不一定是 0），再试 0，最后试不带序号的写法。
+        local now, used
+        for _, id in ipairs({socket and socket.LWIP_STA, 0}) do
+            if now ~= name and id ~= nil then
+                pcall(wlan.hostname, id, name)
+                local _, got = pcall(wlan.hostname, id)
+                now, used = got, id
+            end
+        end
         if now ~= name then
             pcall(wlan.hostname, name)
             _, now = pcall(wlan.hostname)
+            used = "-"
         end
-        info("HOSTNAME", tostring(now))
+        info("HOSTNAME", name, tostring(now), "id", tostring(used))
     end
     if wlan and type(wlan.init) == "function" then pcall(wlan.init) end
     sys.subscribe("IP_LOSE", function(adapter)
