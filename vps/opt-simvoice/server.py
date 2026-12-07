@@ -165,15 +165,44 @@ def normalize_sms_number(raw, mcc):
 
 # 语音节点：美国是主控，也是默认节点。网关和 App 账号由 node_sync 自动同步到每个节点，所以任何 SIM 都能选任何节点。
 VOICE_ROUTES = dict(SITE["voice_routes"])
-# 中转线路（如 cn = 阿里云）：板子的 SIP 和语音先到中转机（tools/node_win（SimVoice 国内节点）），再原样转给某个节点。
-# 线路地址填中转机 IP（板子连它）；App 仍直接用那个节点（中转机上没有 Asterisk）。
-# 节点给这条线路的网关端点设 media_address=中转 IP，板子的语音就发往中转机、不再直接出境。
-VOICE_RELAYS = {name: dict(host=info["host"], node=info["node"])
-                for name, info in (SITE.get("voice_relays") or {}).items()
-                if isinstance(info, dict) and re.fullmatch(r"[0-9]{1,3}(\.[0-9]{1,3}){3}", str(info.get("host") or ""))
-                and info.get("node") in VOICE_ROUTES and name not in VOICE_ROUTES}
-for _name, _relay in VOICE_RELAYS.items():
-    VOICE_ROUTES[_name] = _relay["host"]
+# 阿里云中转（北京，tools/node_win = SimVoice 国内中转）：每台设备在选好的节点之外可以勾「经阿里云中转」。
+# 勾了就让板子把 SIP 和通话声音发到中转机，中转机从主控拿对照表（/v1/relay/map），按板子选的节点原样转过去；
+# 节点给这台网关端点设 media_address=中转 IP。App 照旧直连节点。主控只有 US1。
+def _relay_host(site):
+    info = site.get("voice_relay")
+    if not isinstance(info, dict):   # 兼容第一版：voice_relays = {"cn": {"host": ...}}
+        info = next(iter((site.get("voice_relays") or {}).values()), None)
+    host = str(info.get("host") or "") if isinstance(info, dict) else ""
+    return host if re.fullmatch(r"[0-9]{1,3}(\.[0-9]{1,3}){3}", host) else None
+
+
+VOICE_RELAY_HOST = _relay_host(SITE)
+# 中转机心跳：它每 20 秒来拿一次对照表。超过 RELAY_DOWN_AFTER 没来就当它挂了，
+# 勾了中转的板子自动改回直连所选节点（电话不断），它回来后再自动切回中转。
+RELAY_DOWN_AFTER = 180
+RELAY_STATE = dict(seen=0.0, alive=None)   # 进程内镜像；持久化在 relay_state 表，重启不会误判掉线
+
+
+def relay_alive(now=None):
+    now = time.time() if now is None else now
+    return bool(VOICE_RELAY_HOST) and now - RELAY_STATE["seen"] < RELAY_DOWN_AFTER
+
+
+def relay_mark_seen(db, now=None):
+    """中转机来拿对照表：记下时间。返回它是不是刚从「掉线」恢复（调用方据此重写节点策略）。"""
+    now = time.time() if now is None else now
+    was = relay_alive(now)
+    RELAY_STATE["seen"] = now
+    db.execute("INSERT INTO relay_state(id,seen) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET seen=excluded.seen", (now,))
+    return not was
+
+
+def relay_check_down(now=None):
+    """中转机是否刚刚超时（每个进程只报一次）。"""
+    alive = relay_alive(now)
+    changed = RELAY_STATE["alive"] is not None and RELAY_STATE["alive"] and not alive
+    RELAY_STATE["alive"] = alive
+    return changed
 # 旧 App 只会发 us；停用名单里的地址开机时迁回 us1。
 VOICE_ROUTE_ALIASES = {"us": "us1"}
 RETIRED_VOICE_HOSTS = tuple(SITE["retired_voice_hosts"])
@@ -227,26 +256,54 @@ def store_route_test(db, device, data, now=None):
         raise ValueError()
     if not isinstance(host, str) or len(host) > 64:
         raise ValueError()
-    record = dict(route=voice_route_of(host), net=net, sent=sent, received=received, avg=avg, max=maximum)
+    route = voice_route_of(host)
+    if VOICE_RELAY_HOST and host == VOICE_RELAY_HOST:   # 经中转测的：算到这台设备所选的节点上
+        row = db.execute("SELECT sip_server FROM device WHERE id=?", (device,)).fetchone()
+        route = voice_route_of(row["sip_server"] if row else None)
+    record = dict(route=route, net=net, sent=sent, received=received, avg=avg, max=maximum)
     db.execute("UPDATE device SET route_test=?,route_test_at=? WHERE id=?",
                (json.dumps(record), time.time() if now is None else now, device))
 
 
-def voice_app_host(route):
-    """App 打这条线路时连哪台节点：中转线路连它背后的节点，其余就是线路本身。"""
-    relay = VOICE_RELAYS.get(route)
-    return VOICE_ROUTES[relay["node"]] if relay else VOICE_ROUTES[route]
+def relay_wanted(row):
+    """用户是否给这台设备勾了「经阿里云中转」。"""
+    return bool(VOICE_RELAY_HOST and row["voice_relay"])
+
+
+def relay_on(row):
+    """这台设备现在实际走不走中转：勾了，且中转机在线。"""
+    return relay_wanted(row) and relay_alive()
+
+
+def sip_target(row):
+    """下发给网关的 SIP 地址：经中转时是中转机 IP，否则是所选节点。"""
+    return VOICE_RELAY_HOST if relay_on(row) else row["sip_server"]
+
+
+def sip_host_matches(row):
+    """网关上报的注册地址是否就是该连的地址（节点 + 是否经中转都对上）。"""
+    if relay_on(row):
+        return row["sip_host"] == VOICE_RELAY_HOST
+    return row["sip_host"] != VOICE_RELAY_HOST and voice_route_of(row["sip_host"]) == voice_route_of(row["sip_server"])
 
 
 def relay_endpoints(db):
-    """走中转线路的网关端点 → 中转 IP（节点据此给端点设 media_address）。"""
-    hosts = {relay["host"] for relay in VOICE_RELAYS.values()}
-    if not hosts:
+    """经阿里云中转的网关端点 → 中转 IP（节点据此给端点设 media_address）。中转机掉线时为空（改回直连）。"""
+    if not VOICE_RELAY_HOST or not relay_alive():
         return {}
-    marks = ",".join("?" * len(hosts))
-    return {row["sip_endpoint"]: row["sip_server"] for row in db.execute(
-        "SELECT sip_endpoint, sip_server FROM device WHERE sip_endpoint IS NOT NULL AND sip_server IN (%s)" % marks,
-        tuple(sorted(hosts)))}
+    return {row["sip_endpoint"]: VOICE_RELAY_HOST for row in db.execute(
+        "SELECT sip_endpoint FROM device WHERE sip_endpoint IS NOT NULL AND voice_relay=1")}
+
+
+def relay_map(db):
+    """给中转机的对照表：SIP 用户名（网关端点）→ 它选的节点；以及全部节点。不含任何密码。"""
+    endpoints = {}
+    for row in db.execute("SELECT id, name, sip_endpoint, sip_server FROM device "
+                          "WHERE sip_endpoint IS NOT NULL AND voice_relay=1"):
+        endpoints[row["sip_endpoint"]] = dict(node=VOICE_ROUTES[voice_route_of(row["sip_server"])],
+                                              route=voice_route_of(row["sip_server"]),
+                                              name=row["name"] or ("SIM%d" % row["id"]))
+    return dict(endpoints=endpoints, nodes=dict(VOICE_ROUTES), master=VOICE_ROUTES["us1"])
 
 
 def voice_routes_for(endpoint):
@@ -258,7 +315,7 @@ def voice_route_ready(row, online):
     """网关是否已连上这张卡选的线路；网关脚本太旧、没上报过时返回 None，App 不显示状态。"""
     if not row["sip_state_at"]:
         return None
-    return bool(online and row["sip_up"] and voice_route_of(row["sip_host"]) == voice_route_of(row["sip_server"]))
+    return bool(online and row["sip_up"] and sip_host_matches(row))
 
 
 def store_sip_state(db, device, data):
@@ -381,14 +438,14 @@ def check_route_switch(db, device, now=None):
     只切回一次：原线路也连不上时不会来回切。返回切回时失败的线路名，其余情况返回 None。
     """
     now = time.time() if now is None else now
-    row = db.execute("SELECT sip_server,sip_up,sip_host,route_prev,route_wait_since FROM device WHERE id=?",
-                     (device,)).fetchone()
+    row = db.execute("SELECT sip_server,voice_relay,sip_up,sip_host,route_prev,relay_prev,route_wait_since "
+                     "FROM device WHERE id=?", (device,)).fetchone()
     if not row or not row["route_prev"]:
         return None
-    if voice_route_of(row["sip_host"]) != voice_route_of(row["sip_server"]):
+    if not sip_host_matches(row):
         return None
     if row["sip_up"]:
-        db.execute("UPDATE device SET route_prev=NULL,route_wait_since=NULL WHERE id=?", (device,))
+        db.execute("UPDATE device SET route_prev=NULL,relay_prev=NULL,route_wait_since=NULL WHERE id=?", (device,))
         return None
     if not row["route_wait_since"]:
         db.execute("UPDATE device SET route_wait_since=? WHERE id=?", (now, device))
@@ -396,24 +453,32 @@ def check_route_switch(db, device, now=None):
     if now - row["route_wait_since"] < ROUTE_SWITCH_TIMEOUT:
         return None
     failed = voice_route_of(row["sip_server"])
-    db.execute("UPDATE device SET sip_server=?,route_prev=NULL,route_wait_since=NULL,"
-               "route_failed=?,route_failed_at=? WHERE id=?", (row["route_prev"], failed, now, device))
+    if voice_route_of(row["route_prev"]) == failed and bool(row["relay_prev"]) != bool(row["voice_relay"]):
+        failed = "阿里云中转"   # 只是开关中转没连上
+    db.execute("UPDATE device SET sip_server=?,voice_relay=?,route_prev=NULL,relay_prev=NULL,route_wait_since=NULL,"
+               "route_failed=?,route_failed_at=? WHERE id=?",
+               (row["route_prev"], int(bool(row["relay_prev"])), failed, now, device))
     return failed
 
 
-def select_voice_route(db, device, route):
-    """用户选线路。切回还在等待结果时的原线路，等于取消判定，不再反过来切。"""
-    row = db.execute("SELECT sip_server,route_prev FROM device WHERE id=?", (device,)).fetchone()
-    current, target = voice_route_of(row["sip_server"]), VOICE_ROUTES[route]
-    if route == current:
+def select_voice_route(db, device, route, relay=None):
+    """用户选节点 / 开关「经阿里云中转」（relay=None 表示不改）。返回中转开关有没有变。
+
+    切回还在等待结果时的原设置，等于取消判定，不再反过来切。"""
+    row = db.execute("SELECT sip_server,voice_relay,route_prev,relay_prev FROM device WHERE id=?", (device,)).fetchone()
+    current, current_relay = voice_route_of(row["sip_server"]), relay_wanted(row)
+    relay = current_relay if relay is None else bool(relay and VOICE_RELAY_HOST)
+    if route == current and relay == current_relay:
         # HTTP 重试/重复点击不能重置正在进行的 180 秒超时。
-        return
-    elif row["route_prev"] and voice_route_of(row["route_prev"]) == route:
-        previous = None
+        return False
+    elif row["route_prev"] and voice_route_of(row["route_prev"]) == route and bool(row["relay_prev"]) == relay:
+        previous, previous_relay = None, None
     else:
-        previous = VOICE_ROUTES[current]
-    db.execute("UPDATE device SET sip_server=?,route_prev=?,route_wait_since=NULL,route_failed=NULL,"
-               "route_failed_at=NULL WHERE id=?", (target, previous, device))
+        previous, previous_relay = VOICE_ROUTES[current], int(current_relay)
+    db.execute("UPDATE device SET sip_server=?,voice_relay=?,route_prev=?,relay_prev=?,route_wait_since=NULL,"
+               "route_failed=NULL,route_failed_at=NULL WHERE id=?",
+               (VOICE_ROUTES[route], int(relay), previous, previous_relay, device))
+    return relay != current_relay
 
 
 def report_route_failure(db, path, device, failed):
@@ -614,7 +679,7 @@ def list_devices(db, now=None, owner_id=None):
     items = []
     # 只列「已绑定到本账户」的设备；未认领的（claimed=0）不出现，
     # 等 App 用「IMEI + 手机号」认领后才成为一张 SIM。
-    sql = ("SELECT id,log_gen,name,location,capabilities,seen,version,sim_mcc,mnc,own,imei,sip_endpoint,dial_prefix,ota_state,sip_server,sip_up,sip_host,sip_state_at,route_failed,route_failed_at "
+    sql = ("SELECT id,log_gen,name,location,capabilities,seen,version,sim_mcc,mnc,own,imei,sip_endpoint,dial_prefix,ota_state,sip_server,voice_relay,sip_up,sip_host,sip_state_at,route_failed,route_failed_at "
            ",net,model,update_requested_at,reboot_requested_at,sim_type,net_caps,bridge_os,wifi_ssid,wifi_password,wifi_rev,wifi_applied_rev,route_test,route_test_at"
            ",wifi_rssi,cell_usage,net_api,log_until,egress_ip,egress_asn,egress_cc,egress_name"
            ",quiet_fly,quiet_fly_at"
@@ -635,7 +700,10 @@ def list_devices(db, now=None, owner_id=None):
                           # 语音线路：App 打电话连 sip_host，设置页按 routes 显示可选项。
                           route=voice_route_of(row["sip_server"]),
                           routes=voice_routes_for(row["sip_endpoint"]),
-                          sip_host=voice_app_host(voice_route_of(row["sip_server"])),
+                          sip_host=VOICE_ROUTES[voice_route_of(row["sip_server"])],
+                          # 经阿里云中转（北京）：每台设备自己勾；relay_available=主控配了中转机才显示勾选框。
+                          relay=relay_wanted(row), relay_available=bool(VOICE_RELAY_HOST),
+                          relay_down=relay_wanted(row) and not relay_alive(),
                           route_ready=voice_route_ready(row, bool(row["seen"] and now - row["seen"] < 90)),
                           # 刚因为连不上而自动切回时，这里是连不上的线路名，App 据此提示。
                           route_failed=row["route_failed"] if row["route_failed_at"]
@@ -1639,6 +1707,18 @@ def quiet_watch(path, voice_root, now=None):
                 print("quiet push failed: %s" % type(error).__name__)
             enqueue_telegram(voice_root, ident, text, row["owner_id"])
 
+def relay_watch_loop(path, voice_root, owner_id):
+    """中转机超时就重写节点策略（去掉 media_address），板子下次心跳拿到直连地址。恢复由 /v1/relay/map 处理。"""
+    RELAY_STATE["alive"] = relay_alive()
+    while True:
+        time.sleep(15)
+        try:
+            if relay_check_down():
+                print("RELAY_DOWN: 改回直连节点", flush=True)
+                write_policy(path, voice_root, owner_id)
+        except Exception as error:
+            print("relay watch failed: %s" % type(error).__name__)
+
 def quiet_watch_loop(path, voice_root):
     while True:
         try:
@@ -2069,13 +2149,28 @@ def init(path, owner_email=None):
                              # 定时关机（2.4.5 起）：板子上报现在是不是按计划开着飞行模式、从什么时候开始。
                              ("quiet_fly", "INTEGER"), ("quiet_fly_at", "REAL"),
                              # 静音 / 关机时段的进行状态（JSON：mode/start/end），结束时据此发一条汇总。
-                             ("quiet_state", "TEXT")):
+                             ("quiet_state", "TEXT"),
+                             # 经阿里云中转（北京）开关，和切换判定时的原值。
+                             ("voice_relay", "INTEGER"), ("relay_prev", "INTEGER")):
             if column not in existing_device:
                 db.execute("ALTER TABLE device ADD COLUMN %s %s" % (column, kind))
         # 上网方式协议 v1（Air8000W 2.1.0 起）：新列、卡策略表。老设备不上报 network_api，不受影响。
         net_mode.migrate(db)
         # 诊断日志（2.3.0 起）：开关列和日志表。
         device_log.migrate(db)
+        db.execute("CREATE TABLE IF NOT EXISTS relay_state (id INTEGER PRIMARY KEY CHECK (id=1), seen REAL)")
+        seen = db.execute("SELECT seen FROM relay_state WHERE id=1").fetchone()
+        if seen and seen[0]:
+            RELAY_STATE["seen"] = max(RELAY_STATE["seen"], float(seen[0]))
+        # 第一版把中转做成了一条线路（sip_server=中转 IP）：改成「所选节点 = 香港 + 勾中转」。
+        relay_ips = {VOICE_RELAY_HOST} if VOICE_RELAY_HOST else set()
+        for info in (SITE.get("voice_relays") or {}).values():
+            if isinstance(info, dict) and info.get("host"):
+                relay_ips.add(str(info["host"]))
+        for ip in relay_ips:
+            node = VOICE_ROUTES.get("hk") or VOICE_ROUTES["us1"]
+            db.execute("UPDATE device SET sip_server=?,voice_relay=1 WHERE sip_server=?", (node, ip))
+            db.execute("UPDATE device SET route_prev=NULL,relay_prev=NULL,route_wait_since=NULL WHERE route_prev=?", (ip,))
         # 已停用的语音地址：还指向它的卡回到 us1，等待中的切回目标也清掉。名单为空时什么都不做。
         if RETIRED_VOICE_HOSTS:
             marks = ",".join("?" * len(RETIRED_VOICE_HOSTS))
@@ -3187,6 +3282,21 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
             if urlsplit(self.path).path == "/v1/privacy":
                 self.privacy_page()
                 return
+            # 阿里云中转机拿对照表：不用账号，只认中转机的 IP（nginx 填的 X-Real-IP，18443 入口只放行它）。
+            if urlsplit(self.path).path == "/v1/relay/map":
+                if not VOICE_RELAY_HOST or auth.client_ip(self.headers, "") != VOICE_RELAY_HOST:
+                    self.reply(404, {}); return
+                with connect(path) as db:
+                    recovered = relay_mark_seen(db)
+                    RELAY_STATE["alive"] = True
+                    result = relay_map(db)
+                    db.commit()
+                if recovered:
+                    print("RELAY_UP", flush=True)
+                    write_policy(path, voice_root, owner_id)
+                result["interval"] = 20
+                self.reply(200, result)
+                return
             if not self.authorized():
                 return
             if urlsplit(self.path).path == "/v1/fota/check":
@@ -3943,14 +4053,21 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                                 self.reply(404, {"error": "设备不存在"}); return
                             route = data.get("route")
                             route = VOICE_ROUTE_ALIASES.get(route, route)
+                            relay = data.get("relay")
+                            if relay is not None and not isinstance(relay, bool):
+                                raise ValueError("中转开关无效")
+                            if relay and not VOICE_RELAY_HOST:
+                                raise ValueError("服务器没有配置阿里云中转")
                             row = db.execute("SELECT sip_endpoint FROM device WHERE id=?", (target,)).fetchone()
                             if route not in voice_routes_for(row["sip_endpoint"] if row else None):
                                 raise ValueError("线路无效")
-                            select_voice_route(db, target, route)
+                            select_voice_route(db, target, route, relay)
                             db.commit()
                             # 中转线路靠策略里的 relay_endpoints 让节点改语音地址：切线路要马上同步。
                             write_policy(path, voice_root, owner_id)
-                            self.reply(200, dict(ok=True, route=route, sip_host=voice_app_host(route)))
+                            self.reply(200, dict(ok=True, route=route, sip_host=VOICE_ROUTES[route],
+                                                 relay=bool(VOICE_RELAY_HOST and db.execute(
+                                                     "SELECT voice_relay FROM device WHERE id=?", (target,)).fetchone()[0])))
                             return
                         # /v1/devices/{id}/route-test：App 手动测速。板子收到后测 10 秒，结果照常经 route-test 上报。
                         # 15 秒内重复点不重新计时；requested_at 是服务器时间，App 拿它判断结果是不是这次测的。
@@ -4351,7 +4468,7 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                 claim_row = db.execute("SELECT claimed, claim_code, claim_code_at FROM device WHERE id=?",
                                        (device,)).fetchone()
                 claim_code_out = None
-                sip_server_row = db.execute("SELECT sip_server FROM device WHERE id=?", (device,)).fetchone()
+                sip_server_row = db.execute("SELECT sip_server,voice_relay FROM device WHERE id=?", (device,)).fetchone()
                 if claim_row and (claim_row["claimed"] in (0, None)):
                     want = data.get("claim_code_hash")
                     if isinstance(want, str) and re.fullmatch(r"[0-9a-fA-F]{64}", want):
@@ -4417,9 +4534,9 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                         item = claim_command()
                         # 用户刚切了线路：不等这轮心跳挂满，立刻把新地址告诉网关。
                         # 用户刚点了重启：同样立刻结束挂起，让下一段响应把 reboot 带回去。
-                        latest = db.execute("SELECT sip_server,reboot_requested_at,route_test_requested_at "
+                        latest = db.execute("SELECT sip_server,voice_relay,reboot_requested_at,route_test_requested_at "
                                             "FROM device WHERE id=?", (device,)).fetchone()
-                        changed = latest and sip_server_row and latest["sip_server"] != sip_server_row["sip_server"]
+                        changed = latest and sip_server_row and sip_target(latest) != sip_target(sip_server_row)
                         reboot_waiting = bool(latest and latest["reboot_requested_at"])
                         test_waiting = bool(latest and latest["route_test_requested_at"])
                         # App 发了上网方式命令：也立刻返回。
@@ -4445,7 +4562,7 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                                 # 已认领设备始终 None，不带任何新字段。
                                 claim_code=claim_code_out,
                                 # 走 HTTPS 下发，不依赖 SIP：中继故障时也能把网关切回直连。
-                                sip_server=sip_server_row["sip_server"] if sip_server_row else None)
+                                sip_server=sip_target(sip_server_row) if sip_server_row else None)
                 # 支持长连接的设备才带 net / link：节奏由服务器按网络类型决定，老设备不受影响。
                 net = data.get("net") if data.get("net") in device_link.LINK_POLICY else None
                 model = data.get("model")
@@ -4515,7 +4632,7 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                     # 未认领的设备要靠 poll 拿认领码，不给票据，继续长轮询。
                     if want_link and claim_row and claim_row["claimed"]:
                         response["link"]["ticket"] = LINK_HUB.issue(
-                            device, net, sip_server_row["sip_server"] if sip_server_row else None,
+                            device, net, sip_target(sip_server_row) if sip_server_row else None,
                             push=data.get("link") == 2)
                 self.reply(200, response)
             elif self.path == "/v1/device/sip-state":
@@ -4745,6 +4862,8 @@ if __name__ == "__main__":
     threading.Thread(target=account_purge_loop, args=(path, voice_root, owner_id), daemon=True).start()
     threading.Thread(target=registration_watch_loop, args=(path,), daemon=True).start()
     threading.Thread(target=quiet_watch_loop, args=(path, voice_root), daemon=True).start()
+    if VOICE_RELAY_HOST:
+        threading.Thread(target=relay_watch_loop, args=(path, voice_root, owner_id), daemon=True).start()
     try:
         LINK_HUB = device_link.LinkHub(path).start()
     except OSError as error:

@@ -2,8 +2,8 @@
 
 package main
 
-// 状态窗口：第一次打开自动安装（复制到 ProgramData、放行防火墙、建开机计划任务并启动），
-// 之后只是看状态、开关「开机自动启动」、启动 / 停止后台转发。关掉窗口不影响转发。
+// 状态窗口：第一次打开自动安装（复制到 ProgramData、放行防火墙、建开机计划任务并启动、清掉旧版国内节点），
+// 之后看状态（主控连接、每块板子的路径）、开关「开机自动启动」、启动 / 停止后台转发。关掉窗口不影响转发。
 
 import (
 	"bytes"
@@ -24,9 +24,16 @@ import (
 	. "github.com/lxn/walk/declarative"
 )
 
-const taskName = "SimVoice国内节点"
+const (
+	appTitle     = "SimVoice 阿里云中转（北京）"
+	taskName     = "SimVoice阿里云中转"
+	firewallName = "SimVoice 阿里云中转"
+	// 旧版（1.x「SimVoice 国内节点」，只会转给香港）：安装新版时停掉并清理
+	oldTaskName     = "SimVoice国内节点"
+	oldFirewallName = "SimVoice 国内节点"
+)
 
-func installedExe() string { return filepath.Join(dataDir(), "SimVoiceNode.exe") }
+func installedExe() string     { return filepath.Join(dataDir(), "SimVoiceRelay.exe") }
 func autostartOffFlag() string { return filepath.Join(dataDir(), "autostart.off") }
 
 // 跑系统命令，不弹黑框。
@@ -73,7 +80,7 @@ func taskXML(autostart bool) []byte {
 	}
 	text := `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-<RegistrationInfo><Description>SimVoice 国内节点：通话转发（后台运行）</Description></RegistrationInfo>
+<RegistrationInfo><Description>SimVoice 阿里云中转（北京）：把勾了中转的板子的通话转给它选的节点（后台运行）</Description></RegistrationInfo>
 ` + trigger + `
 <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
 <Settings>
@@ -128,9 +135,30 @@ func stopTask() error {
 
 func openFirewall(cfg config) error {
 	ports := fmt.Sprintf("%d,%d-%d", cfg.SIPPort, cfg.RTPStart, cfg.RTPEnd)
-	_ = runHidden("netsh", "advfirewall", "firewall", "delete", "rule", "name=SimVoice 国内节点")
-	return runHidden("netsh", "advfirewall", "firewall", "add", "rule", "name=SimVoice 国内节点",
+	_ = runHidden("netsh", "advfirewall", "firewall", "delete", "rule", "name="+firewallName)
+	return runHidden("netsh", "advfirewall", "firewall", "add", "rule", "name="+firewallName,
 		"dir=in", "action=allow", "protocol=UDP", "localport="+ports)
+}
+
+// 旧版「SimVoice 国内节点」：停掉（它占着同样的端口）、删开机任务、防火墙规则和目录。没装过就什么都不做。
+func removeOldVersion() []string {
+	if runHidden("schtasks", "/query", "/tn", oldTaskName) != nil {
+		return nil
+	}
+	_ = runHidden("schtasks", "/end", "/tn", oldTaskName)
+	_ = runHidden("taskkill", "/f", "/im", "SimVoiceNode.exe")
+	notes := []string{"已停用旧版「SimVoice 国内节点」"}
+	if err := runHidden("schtasks", "/delete", "/f", "/tn", oldTaskName); err != nil {
+		notes = append(notes, "删旧版开机任务失败："+err.Error())
+	}
+	_ = runHidden("netsh", "advfirewall", "firewall", "delete", "rule", "name="+oldFirewallName)
+	if base := os.Getenv("ProgramData"); base != "" {
+		old := filepath.Join(base, "SimVoiceNode")
+		for i := 0; i < 10 && os.RemoveAll(old) != nil; i++ { // 进程刚退出时文件可能还占着
+			time.Sleep(500 * time.Millisecond)
+		}
+	}
+	return notes
 }
 
 // 安装 / 升级：exe 复制到 ProgramData（下载目录里的文件可以删），建计划任务、放行防火墙，没在运行就启动。
@@ -140,6 +168,7 @@ func install() []string {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return []string{"建目录失败：" + err.Error()}
 	}
+	notes = append(notes, removeOldVersion()...)
 	self, _ := os.Executable()
 	target := installedExe()
 	if !strings.EqualFold(filepath.Clean(self), filepath.Clean(target)) && fileHash(self) != fileHash(target) {
@@ -168,7 +197,7 @@ func install() []string {
 }
 
 func tailLog(max int) string {
-	data, err := os.ReadFile(filepath.Join(dataDir(), "node.log"))
+	data, err := os.ReadFile(filepath.Join(dataDir(), "relay.log"))
 	if err != nil {
 		return ""
 	}
@@ -194,31 +223,87 @@ func ago(sec int64) string {
 	return fmt.Sprintf("%d 天", int(d.Hours()/24))
 }
 
+// 节点显示名：线路名大写；US1 同时是主控。
+func nodeLabel(route string) string {
+	name := strings.ToUpper(route)
+	if name == "" {
+		name = "?"
+	}
+	if route == "us1" {
+		return name + "（主控本机）"
+	}
+	return name + " 节点"
+}
+
+// 每块板子一行：SIM1（1101）：板子 → 北京 → HK 节点（hk1.…）→ 主控 US1　● 12 秒前来过
+func boardLines(st status) string {
+	if len(st.Boards) == 0 {
+		return "（还没有板子勾「经阿里云中转」。在 App 里打开设备 → 语音线路 → 勾上即可。）"
+	}
+	var lines []string
+	now := time.Now().Unix()
+	for _, b := range st.Boards {
+		path := "板子 → 北京 → " + nodeLabel(b.Route) + "（" + b.Node + "）"
+		if b.Route != "us1" {
+			path += " → 主控 US1"
+		}
+		seen := "○ 还没收到它的信令"
+		if b.Seen > 0 {
+			if now-b.Seen < 120 {
+				seen = "● 在线（" + ago(now-b.Seen) + "前来过）"
+			} else {
+				seen = "○ " + ago(now-b.Seen) + "前来过"
+			}
+		}
+		lines = append(lines, fmt.Sprintf("%s（%s）：%s    %s", b.Name, b.Endpoint, path, seen))
+	}
+	return strings.Join(lines, "\r\n")
+}
+
 func runGUI() {
 	var mw *walk.MainWindow
-	var stateLabel, targetLabel, connLabel, trafficLabel, noteLabel *walk.Label
+	var stateLabel, masterLabel, connLabel, trafficLabel, noteLabel *walk.Label
 	var autoBox *walk.CheckBox
 	var startBtn, stopBtn *walk.PushButton
-	var logView *walk.TextEdit
-	lastLog := ""
+	var boardView, logView *walk.TextEdit
+	lastLog, lastBoards := "", ""
 	note := "正在检查安装…"
 
 	refresh := func() {
 		st, running := readStatus()
+		boards := ""
 		if running {
 			stateLabel.SetText(fmt.Sprintf("● 运行中（已运行 %s，版本 %s）", ago(time.Now().Unix()-st.Since), st.Version))
 			stateLabel.SetTextColor(walk.RGB(0, 140, 60))
-			targetLabel.SetText(fmt.Sprintf("%s（%s）", st.Target, st.TargetIP))
+			switch {
+			case st.MasterOK:
+				masterLabel.SetText(fmt.Sprintf("● 已连接主控 US1（%s）· 已收到配置：%d 块板子经北京中转", st.Master, len(st.Boards)))
+				masterLabel.SetTextColor(walk.RGB(0, 140, 60))
+			case st.MasterAt > 0:
+				masterLabel.SetText(fmt.Sprintf("○ 连不上主控（%s），沿用 %s前收到的配置继续转发", st.MasterErr, ago(time.Now().Unix()-st.MasterAt)))
+				masterLabel.SetTextColor(walk.RGB(200, 120, 0))
+			default:
+				masterLabel.SetText("○ 正在连接主控… " + st.MasterErr)
+				masterLabel.SetTextColor(walk.RGB(200, 40, 40))
+			}
 			connLabel.SetText(fmt.Sprintf("%d 个", st.Sessions))
 			trafficLabel.SetText(fmt.Sprintf("板子→节点 %d 包，节点→板子 %d 包", st.In1m, st.Out1m))
 			if len(st.FailPorts) > 0 {
 				note = fmt.Sprintf("有 %d 个端口打不开（被别的程序占用）：%v", len(st.FailPorts), st.FailPorts)
 			}
+			boards = boardLines(st)
 		} else {
 			stateLabel.SetText("○ 已停止")
 			stateLabel.SetTextColor(walk.RGB(200, 40, 40))
+			masterLabel.SetText("-")
+			masterLabel.SetTextColor(walk.RGB(0, 0, 0))
 			connLabel.SetText("-")
 			trafficLabel.SetText("-")
+			boards = "（转发已停止。主控 3 分钟内会让这些板子自动改回直连所选节点。）"
+		}
+		if boards != lastBoards {
+			lastBoards = boards
+			boardView.SetText(boards)
 		}
 		startBtn.SetEnabled(!running)
 		stopBtn.SetEnabled(running)
@@ -246,23 +331,30 @@ func runGUI() {
 		}()
 	}
 
-	cfg := defaults()
 	err := MainWindow{
 		AssignTo: &mw,
-		Title:    "SimVoice 国内节点",
-		Size:     Size{Width: 640, Height: 520},
-		MinSize:  Size{Width: 480, Height: 400},
+		Title:    appTitle,
+		Size:     Size{Width: 760, Height: 620},
+		MinSize:  Size{Width: 560, Height: 480},
 		Font:     Font{Family: "Microsoft YaHei UI", PointSize: 10},
 		Layout:   VBox{},
 		Children: []Widget{
+			Label{Text: "北京只负责把通话转给各板子选的节点。选哪个节点、勾不勾「经阿里云中转」，都在 App 里设置；主控只有 US1。"},
 			GroupBox{
 				Title:  "状态",
 				Layout: Grid{Columns: 2},
 				Children: []Widget{
 					Label{Text: "运行状态："}, Label{AssignTo: &stateLabel, Text: "…"},
-					Label{Text: "通话交给："}, Label{AssignTo: &targetLabel, Text: cfg.Target},
+					Label{Text: "主控："}, Label{AssignTo: &masterLabel, Text: "-"},
 					Label{Text: "当前连接："}, Label{AssignTo: &connLabel, Text: "-"},
 					Label{Text: "最近 1 分钟："}, Label{AssignTo: &trafficLabel, Text: "-"},
+				},
+			},
+			GroupBox{
+				Title:  "经北京中转的板子（板子 → 北京 → 节点 → 主控）",
+				Layout: VBox{},
+				Children: []Widget{
+					TextEdit{AssignTo: &boardView, ReadOnly: true, VScroll: true, MinSize: Size{Height: 90}, MaxSize: Size{Height: 140}},
 				},
 			},
 			Composite{
@@ -288,7 +380,7 @@ func runGUI() {
 						busy(startTask, "已启动")
 					}},
 					PushButton{AssignTo: &stopBtn, Text: "停止", OnClicked: func() {
-						if walk.MsgBox(mw, "停止转发", "停止后，选了国内节点的板子会打不了电话。确定停止？",
+						if walk.MsgBox(mw, "停止转发", "停止后，勾了中转的板子会断一下，主控 3 分钟内让它们改回直连所选节点。确定停止？",
 							walk.MsgBoxYesNo|walk.MsgBoxIconWarning) == walk.DlgCmdYes {
 							busy(stopTask, "已停止")
 						}
@@ -302,7 +394,7 @@ func runGUI() {
 		},
 	}.Create()
 	if err != nil {
-		walk.MsgBox(nil, "SimVoice 国内节点", "窗口打不开："+err.Error(), walk.MsgBoxIconError)
+		walk.MsgBox(nil, appTitle, "窗口打不开："+err.Error(), walk.MsgBoxIconError)
 		return
 	}
 	refresh()

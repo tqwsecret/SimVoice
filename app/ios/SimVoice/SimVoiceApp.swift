@@ -189,7 +189,7 @@ enum L10n {
         "录音路径未准备好，请重新拨打": "Recording path not ready; please redial",
         "正在录音…": "Recording…",
         "通话记录保存失败": "Couldn't save call history",
-        "取消静音": "Unmute", "国内节点（阿里云）": "China node (Aliyun)", "静音": "Mute", "听筒": "Earpiece", "扬声器": "Speaker", "蓝牙": "Bluetooth",
+        "取消静音": "Unmute", "经阿里云中转（北京）": "Via Aliyun relay (Beijing)", "通话先到北京再转给所选节点，国内网络更稳": "Calls go through Beijing to the chosen node; steadier on China networks", "北京中转暂时停了，已直连所选节点，恢复后自动切回": "Beijing relay is down; connected directly to the node. Will switch back automatically", "静音": "Mute", "听筒": "Earpiece", "扬声器": "Speaker", "蓝牙": "Bluetooth",
         "停止录音": "Stop recording", "录音": "Record",
         "拒接": "Decline", "挂断": "Hang up", "接听": "Accept",
         // 照 iOS 原生：键盘默认收起，用这个按钮切换。
@@ -777,6 +777,11 @@ struct DeviceInfo: Decodable, Identifiable, Hashable {
     let route_ready: Bool?
     // / 刚因连不上而自动切回时，是连不上的线路（us1/us2）；其余时候为 nil。
     let route_failed: String?
+    // / 阿里云中转（北京）：`relay` = 这张卡勾了「经阿里云中转」，`relay_available` = 服务器配了中转机，
+    // / `relay_down` = 勾了但中转机暂时停了，主控已让板子直连所选节点（恢复后自动切回）。
+    let relay: Bool?
+    let relay_available: Bool?
+    let relay_down: Bool?
     // / 网关脚本版本；老服务端或没上报时为 nil。
     let version: String?
     // / 硬件型号：`model_name` 由服务器给出（如「合宙 Air780EHV」），新品牌不用更新 App。
@@ -2020,9 +2025,9 @@ private struct OkReply: Decodable { let ok: Bool }
 private struct RouteTestReply: Decodable { let ok: Bool; let requested_at: Double }
 
 /// 版本号是否不低于 minimum（按数字逐段比较，1.3.35 > 1.3.9）。
-/// 语音线路的显示名：cn 是国内节点（阿里云），其余显示线路名大写（US1、HK…）。
+/// 语音线路（节点）的显示名：线路名大写（US1、HK…）。是否经阿里云中转是单独的勾选。
 @MainActor func voiceRouteLabel(_ route: String, _ lang: LanguageManager) -> String {
-    route == "cn" ? lang.t("国内节点（阿里云）") : route.uppercased()
+    route.uppercased()
 }
 
 func versionAtLeast(_ version: String?, _ minimum: String) -> Bool {
@@ -3053,13 +3058,15 @@ struct Preferences: Codable {
     }
 
     // / 选这张 SIM 走哪台语音 VPS；网关从心跳收到后，空闲时切换 SIP。
-    func setVoiceRoute(id: Int, route: String) async {
+    func setVoiceRoute(id: Int, route: String, relay: Bool? = nil) async {
         guard connected, !busy else { return }
         busy = true
         defer { busy = false }
         actionNoticeUntil = Date().addingTimeInterval(6)
         do {
-            let data = try JSONSerialization.data(withJSONObject: ["route": route])
+            var body: [String: Any] = ["route": route]
+            if let relay { body["relay"] = relay }
+            let data = try JSONSerialization.data(withJSONObject: body)
             let _: OkReply = try await request("devices/\(id)/route", data: data)
             lastDevicesCheck = Date()
             await reloadDevices()
@@ -5264,6 +5271,26 @@ struct SettingsView: View {
                             }
                         }
                         .disabled(!store.connected || store.busy || voice.hasCall)
+                        // 经阿里云中转：任意节点都能勾；板子 → 北京 → 所选节点。
+                        if device.relay_available == true {
+                            Toggle(isOn: Binding(
+                                get: { device.relay ?? false },
+                                set: { on in
+                                    Task {
+                                        await store.setVoiceRoute(id: device.id, route: device.route ?? "us1", relay: on)
+                                        voice.applyDialGateway(device: store.devices.first { $0.id == device.id })
+                                    }
+                                })) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(lang.t("经阿里云中转（北京）"))
+                                    Text(lang.t(device.relay_down == true ? "北京中转暂时停了，已直连所选节点，恢复后自动切回"
+                                                                         : "通话先到北京再转给所选节点，国内网络更稳"))
+                                        .font(.caption)
+                                        .foregroundStyle(device.relay_down == true ? Color.orange : Color.secondary)
+                                }
+                            }
+                            .disabled(!store.connected || store.busy || voice.hasCall)
+                        }
                     }
                     // 线路测速：板子每次上线自动测「板子 → 电脑或 4G → 所选服务器」，绿好红差。
                     if let device = store.selectedDeviceInfo, device.sip_endpoint != nil {
