@@ -1172,7 +1172,9 @@ struct CallDetailView: View {
                             .frame(width: 56, height: 56)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(display).font(.headline).foregroundStyle(Color.primary)
-                            Text(row.number).font(.footnote).foregroundStyle(.secondary)
+                            if display != row.number {
+                                Text(row.number).font(.footnote).foregroundStyle(.secondary)
+                            }
                         }
                     }.padding(.vertical, 4)
                 }
@@ -1183,7 +1185,7 @@ struct CallDetailView: View {
                     }
                 }
                 Section {
-                    Button { dial() } label: { Label(lang.t("通过 SIM 回拨"), systemImage: "phone.fill") }
+                    Button { dial() } label: { Label(lang.t("回拨"), systemImage: "phone.fill") }
                         .disabled(!voice.registered || voice.hasCall || voice.operationPending)
                     Button { store.draftNumber = row.number; store.draftChanged(); compose = true } label: { Label(lang.t("发送短信"), systemImage: "message.fill") }
                         .disabled(!store.connected || !store.smsEnabled)
@@ -1555,18 +1557,6 @@ private struct VoiceRow: Identifiable, Hashable {
     let device_id: Int?
 }
 
-private let voiceDayFormat: DateFormatter = {
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.dateFormat = "yyyy-MM-dd"
-    return formatter
-}()
-private let voiceClockFormat: DateFormatter = {
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.dateFormat = "HH:mm"
-    return formatter
-}()
 
 // Codable：拉取成功后要把这些行落盘，
 // 冷启动/离线时先读回来展示，否则 App 重启后列表为空、缓存过的 WAV 也没有行可选。
@@ -1882,8 +1872,7 @@ struct VoicemailView: View {
             .layoutPriority(1)
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 3) {
-                Text(voiceDayFormat.string(from: row.date)).font(.footnote).foregroundStyle(.secondary)
-                Text(voiceClockFormat.string(from: row.date)).font(.footnote).foregroundStyle(.secondary)
+                Text(listStamp(row.date)).font(.footnote).foregroundStyle(.secondary)
                 SimBadge(device: row.device_id)
             }.fixedSize(horizontal: true, vertical: false)
         }
@@ -1916,9 +1905,6 @@ struct VoicemailView: View {
                 playerCard(row)
                 if !notice.isEmpty { Text(lang.t(notice)).font(.footnote).foregroundStyle(.secondary) }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(lang.t(row.isLocal ? "本机通话录音 · 未经服务器识别，所以没有文字"
-                                           : "由服务器本地 Whisper 模型识别 · 请核对录音"))
-                        .font(.footnote).foregroundStyle(.secondary)
                     if text.isEmpty {
                         if row.isLocal {
                             Text(lang.t("本机通话录音没有转写")).font(.body).foregroundStyle(.secondary)
@@ -1936,7 +1922,8 @@ struct VoicemailView: View {
                             Text(value).font(.callout).textSelection(.enabled).foregroundStyle(.secondary)
                         }
                         HStack(spacing: 16) {
-                            if store.settings.translate && translationCapable {
+                            // 已经是中文就不用翻译成中文。
+                            if store.settings.translate && translationCapable && !mostlyChinese(text) {
                                 Button(lang.t("端上翻译为中文")) { action = .translate(id: row.id, text: text) }.buttonStyle(.borderless)
                             }
                             if summaryCapable {
@@ -1950,6 +1937,7 @@ struct VoicemailView: View {
         }
         .background(Color(.systemBackground))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .task(id: playingID) {
             while !Task.isCancelled, playingID != nil {
                 if let player, player.isPlaying {
@@ -2404,4 +2392,14 @@ final class ResumeOnce: @unchecked Sendable {
         lock.unlock()
         continuation.resume(returning: value)
     }
+}
+
+/// 文字里汉字占一半以上（按非空白字符算）。
+func mostlyChinese(_ text: String) -> Bool {
+    var han = 0, total = 0
+    for scalar in text.unicodeScalars where !CharacterSet.whitespacesAndNewlines.contains(scalar) && !CharacterSet.punctuationCharacters.contains(scalar) {
+        total += 1
+        if (0x4E00...0x9FFF).contains(scalar.value) { han += 1 }
+    }
+    return total > 0 && han * 2 >= total
 }

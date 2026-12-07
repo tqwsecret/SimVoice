@@ -193,6 +193,10 @@ struct EmptyState: View {
 
 extension View {
     /// 列表块之间的间距收紧（iOS 17 起有效）。
+    /// 内容不满一屏时贴着底部排（像系统短信），iOS 17 起有效。
+    @ViewBuilder func bottomAnchored() -> some View {
+        if #available(iOS 17.0, *) { self.defaultScrollAnchor(.bottom) } else { self }
+    }
     @ViewBuilder func compactSections() -> some View {
         if #available(iOS 17.0, *) { self.listSectionSpacing(.compact) } else { self }
     }

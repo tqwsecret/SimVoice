@@ -135,7 +135,7 @@ enum L10n {
         "close": "Close", "off": "Off",
         "短信|messagePlaceholder": "Message",
         // —— 短信
-        "你的短信，随时相连": "Your messages, always connected",
+        "你的短信，随时相连": "Your messages, always connected", "还没有短信": "No messages yet", "回拨": "Call back", "解除和机主的绑定，机主的短信、通话、录音仍留在机主账户里。": "Unbinds it from the owner. Their texts, calls and recordings stay in their account.", "没检测到桥接": "No bridge detected", "这张卡禁止 4G 上网": "4G data is blocked for this SIM", "只支持 2.4 GHz": "2.4 GHz only", "逗号分隔，留空全部转发；/内容/ 为正则。": "Comma-separated; empty forwards everything; /text/ is a regex.", "结束（次日）": "End (next day)", "不响铃、不推送，结束时推一条汇总。": "No ringing or alerts; a summary when it ends.", "对方听到「已关机」，短信开机后补收。": "Callers hear \"switched off\"; texts arrive after it's back on.",
         "连接服务后，这里会显示 SimVoice SIM 收到的短信。": "Once connected, messages received by the SimVoice SIM appear here.",
         "新短信": "New message",
         "发送短信": "Send Message",
@@ -1183,11 +1183,11 @@ struct NetErrorReply: Decodable { let error: String?; let code: String? }
 /// 原因码 → 给用户看的话（主控和板子共用一套码，见协议文档）。
 func netReasonText(_ code: String?) -> String? {
     switch code {
-    case "no_bridge": return L("没有检测到桥接：板子要用 USB 插在电脑 / NAS 上，并运行 SimVoiceBridge")
+    case "no_bridge": return L("没检测到桥接")
     case "bridge_no_internet": return L("桥接在，但经它到不了服务器")
     case "no_sim": return L("没有 SIM 卡")
     case "sim_not_ready": return L("SIM 卡还没就绪")
-    case "card_forbid": return L("这张卡禁止 4G 上网，请在下面「这张卡的 4G」里单独解除")
+    case "card_forbid": return L("这张卡禁止 4G 上网")
     case "card_off": return L("这张卡的 4G 上网已关闭")
     case "wifi_not_configured": return L("还没配置 Wi‑Fi")
     case "wifi_auth_failed": return L("连不上这个 Wi‑Fi：密码不对，或路由器拒绝了板子（可试试 2.4 GHz、WPA2）")
@@ -1242,18 +1242,12 @@ struct DeviceNetworkView: View {
     var body: some View {
         List {
             Section {
-                AdaptiveLabeledValue(title: lang.t("当前线路"), trailingInStack: true) {
-                    Text(netLinkName(state?.active ?? "none")).foregroundStyle(.secondary)
-                }
                 if info?.online == false {
                     Text(lang.t("设备不在线，显示的是最后一次上报的状态。")).font(.footnote).foregroundStyle(.secondary)
                 }
                 ForEach(["wifi", "usb", "cellular"], id: \.self) { net in
                     linkRow(net)
                 }
-            } header: { Text(lang.t("线路状态")) }
-
-            Section {
                 Picker(lang.t("主用线路"), selection: Binding(
                     get: { state?.mode ?? "auto" },
                     set: { mode in submit(["mode": mode]) })) {
@@ -1263,9 +1257,7 @@ struct DeviceNetworkView: View {
                     Text(lang.t("4G 优先")).tag("cellular").disabled(cell != "allow")
                 }
                 .disabled(working || commandRunning)
-                Text(lang.t("选中的线优先用，断了自动换到能用的线。切换前板子会先确认新线能连上服务器，不通就保持原样。"))
-                    .font(.footnote).foregroundStyle(.secondary)
-            } header: { Text(lang.t("主用线路")) }
+            }
 
             Section {
                 Picker(lang.t("4G 上网"), selection: Binding(
@@ -1280,10 +1272,7 @@ struct DeviceNetworkView: View {
                     Text(lang.t("禁止（没流量的卡）")).tag("forbid")
                 }
                 .disabled(working || commandRunning || info?.sim == nil)
-                if let tail = info?.sim?.tail {
-                    Text(lang.t("按卡记住（卡号后 4 位 \(tail)）。关闭或禁止后不会自动打开；通话和短信不受影响。"))
-                        .font(.footnote).foregroundStyle(.secondary)
-                } else {
+                if info != nil && info?.sim == nil {
                     Text(lang.t("没有识别到 SIM 卡。")).font(.footnote).foregroundStyle(.secondary)
                 }
                 if let usage = device.cell_usage {
@@ -1305,11 +1294,9 @@ struct DeviceNetworkView: View {
                         Text(current).foregroundStyle(.secondary)
                     }
                 }
-                Button(lang.t("扫描附近 Wi‑Fi")) { submit([:], suffix: "scan") }
-                    .disabled(working || commandRunning || state?.active == "wifi")
-                if hasWifi && state?.active == "wifi" {
-                    Text(lang.t("板子正连着 Wi‑Fi 时暂不支持远程扫描，请直接输入名称。"))
-                        .font(.footnote).foregroundStyle(.secondary)
+                if state?.active != "wifi" {
+                    Button(lang.t("扫描附近 Wi‑Fi")) { submit([:], suffix: "scan") }
+                        .disabled(working || commandRunning)
                 }
                 ForEach(info?.scan ?? [], id: \.self) { item in
                     Button {
@@ -1337,7 +1324,7 @@ struct DeviceNetworkView: View {
                 }
                 .disabled(!hasWifi)
             } header: { Text("Wi‑Fi") } footer: {
-                Text(lang.t("只支持 2.4 GHz。板子先试连，能连上服务器才保存；不通会保持原来的网络。"))
+                Text(lang.t("只支持 2.4 GHz"))
             }
 
             if let command = info?.command {
@@ -1354,7 +1341,9 @@ struct DeviceNetworkView: View {
                 Section { Text(message).foregroundStyle(Color.red) }
             }
         }
+        .compactSections()
         .navigationTitle(lang.t("上网方式"))
+        .navigationBarTitleDisplayMode(.inline)
         .task { await refreshLoop() }
         .alert(lang.t("关闭这张卡的 4G？"), isPresented: $confirmCellOff) {
             Button(lang.t("关闭"), role: .destructive) {
@@ -1392,11 +1381,13 @@ struct DeviceNetworkView: View {
         if net == "wifi", let name = item?.ssid { detail += " · " + name }
         if net == "wifi", let rssi = item?.rssi { detail += " · \(rssi) dBm" }
         if net == "usb", let os = item?.os { detail += " · " + bridgeSystemLabel(os) }
+        var reason = netReasonText(item?.reason)
+        if let text = reason, ["idle", "absent", "blocked"].contains(item?.state ?? "") { detail = text; reason = nil }
         return VStack(alignment: .leading, spacing: 2) {
             AdaptiveLabeledValue(title: netLinkName(net), trailingInStack: true) {
                 Text(detail).foregroundStyle(state?.active == net ? Color.green : Color.secondary)
             }
-            if let reason = netReasonText(item?.reason) {
+            if let reason {
                 Text(reason).font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -1539,8 +1530,6 @@ struct DeviceLogView: View {
                 } label: {
                     Label(lang.t("立即上传最近日志"), systemImage: "arrow.up.doc")
                 }
-                Text(lang.t("开着时板子每分钟把脚本日志传到服务器，到点自动关。通话中不传，结束后补上。电话号码只留后 4 位，短信内容和密码不会上传。日志保留 7 天。"))
-                    .font(.footnote).foregroundStyle(.secondary)
                 if let message {
                     Text(message).font(.footnote).foregroundStyle(.orange)
                 }
@@ -1570,7 +1559,9 @@ struct DeviceLogView: View {
                 }
             }
         }
+        .compactSections()
         .navigationTitle(lang.t("诊断日志"))
+        .navigationBarTitleDisplayMode(.inline)
         .refreshable { await reload() }
         .task { await refreshLoop() }
         .onChange(of: warningsOnly) { _ in Task { await reload() } }
@@ -1673,7 +1664,9 @@ struct DeviceQuietView: View {
                     Text(lang.t("关机")).tag("poweroff")
                 }
                 .pickerStyle(.segmented)
-                Text(modeExplanation).font(.footnote).foregroundStyle(.secondary)
+                if let modeExplanation {
+                    Text(modeExplanation).font(.footnote).foregroundStyle(.secondary)
+                }
                 if draft.quiet_mode == "poweroff" && !poweroffAllowed {
                     Text(poweroffBlock).font(.footnote).foregroundStyle(.orange)
                 }
@@ -1682,15 +1675,12 @@ struct DeviceQuietView: View {
             if draft.quiet_mode != "off" {
                 Section {
                     DatePicker(lang.t("开始"), selection: timeBinding(\.quiet_start), displayedComponents: .hourAndMinute)
-                    DatePicker(lang.t("结束"), selection: timeBinding(\.quiet_end), displayedComponents: .hourAndMinute)
+                    DatePicker(crossesMidnight ? lang.t("结束（次日）") : lang.t("结束"),
+                               selection: timeBinding(\.quiet_end), displayedComponents: .hourAndMinute)
                     HStack(spacing: 6) {
                         ForEach(0..<7, id: \.self) { day in dayButton(day) }
                     }
-                    if crossesMidnight {
-                        Text(lang.t("结束时间早于开始时间：到第二天结束。星期按开始那天算。"))
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                } header: { Text(lang.t("时间")) }
+                }
                 .environment(\.timeZone, Self.utc)
 
                 Section {
@@ -1707,18 +1697,9 @@ struct DeviceQuietView: View {
                             ForEach(zoneChoices, id: \.self) { id in Text(zoneLabel(id)).tag(id) }
                         }
                     }
-                    Text(lang.t("开始和结束按这个时区的钟点算。跟随手机时：手机换了时区（出国、回国），App 打开时会自动改过来。"))
-                        .font(.footnote).foregroundStyle(.secondary)
-                } header: { Text(lang.t("时区")) }
-
-                if draft.quiet_mode == "mute" {
-                    Section {
+                    if draft.quiet_mode == "mute" {
                         Toggle(lang.t("静音时自动接听留言"), isOn: $draft.quiet_answer)
-                        Text(draft.quiet_answer
-                             ? lang.t("对方先听一会儿回铃音（时长同「响铃」设置），然后服务器接起来放提示音、录下留言（录音关着也录这一段）。")
-                             : lang.t("对方听一会儿回铃音后挂断，像手机静音没人接。来电会记成未接。"))
-                            .font(.footnote).foregroundStyle(.secondary)
-                    } header: { Text(lang.t("来电")) }
+                    }
                 }
             }
 
@@ -1737,31 +1718,37 @@ struct DeviceQuietView: View {
                             save(["skip_current": true], done: lang.t("已结束这一次，下一次照常"))
                         }
                     }
-                } header: { Text(lang.t("状态")) }
+                }
             }
 
-            Section {
-                Button(lang.t("保存")) { save(payload(of: draft), done: lang.t("已保存")) }
-                    .disabled(!changed || !loaded || blocked)
-                if let message {
+            if let message {
+                Section {
                     Text(message).font(.footnote).foregroundStyle(failed ? Color.red : Color.green)
                 }
             }
         }
+        .compactSections()
         .disabled(working || !store.connected)
         .navigationTitle(lang.t("定时静音 / 关机"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(lang.t("保存")) { save(payload(of: draft), done: lang.t("已保存")) }
+                    .disabled(!changed || !loaded || blocked || working || !store.connected)
+            }
+        }
         .task { await reload() }
         .refreshable { await reload() }
     }
 
-    private var modeExplanation: String {
+    private var modeExplanation: String? {
         switch draft.quiet_mode {
         case "mute":
-            return lang.t("时段里 App 和网页不响铃、不推送，短信照收。所有来电和短信都记在服务器上，结束时推一条汇总。")
+            return lang.t("不响铃、不推送，结束时推一条汇总。")
         case "poweroff":
-            return lang.t("时段里板子关掉手机网络（像手机关机）：对方听到「已关机」，短信由运营商暂存、开机后补收。板子收不到来电，谁打过电话要看运营商的来电提醒短信（请确认这张卡开通了来电提醒）。只有走 Wi‑Fi 或电脑上网的卡能关机，关机时照样在线；到点时如果板子改走了 4G，就不关。")
+            return lang.t("对方听到「已关机」，短信开机后补收。")
         default:
-            return lang.t("不静音，也不关机。")
+            return nil
         }
     }
 
@@ -4261,8 +4248,9 @@ struct MessagesView: View {
                 .font(.footnote).foregroundStyle(.secondary)
         }
         if store.messages(device: store.activeDevice).isEmpty {
-            EmptyState(icon: "bubble.left.and.bubble.right", title: lang.t("你的短信，随时相连"),
-                       detail: lang.t("连接服务后，这里会显示 SimVoice SIM 收到的短信。"))
+            EmptyState(icon: "bubble.left.and.bubble.right",
+                       title: store.connected ? lang.t("还没有短信") : lang.t("你的短信，随时相连"),
+                       detail: store.connected ? "" : lang.t("连接服务后，这里会显示 SimVoice SIM 收到的短信。"))
         }
         ForEach(numbers, id: \.self) { number in
             if editing {
@@ -4474,10 +4462,12 @@ struct ConversationView: View {
                     .padding(.vertical, 10)
                     .frame(maxWidth: .infinity)
                 }
+                .bottomAnchored()
                 .safeAreaInset(edge: .bottom) { selecting ? AnyView(selectBar) : AnyView(replyBar) }
                 .background(Color(.systemBackground))
                 .navigationTitle(store.contactName(for: number) ?? number)
                 .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.hidden, for: .tabBar)
                 .toolbar {
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Button(selecting ? lang.t("完成") : lang.t("选择")) {
@@ -4863,7 +4853,7 @@ struct ContactsView: View {
             }.frame(width: 40, height: 40)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.headline).foregroundStyle(Color.primary)
-                if subtitle != title { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
+                if subtitle != title { Text(prettyPhone(subtitle)).font(.subheadline).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 8)
             Image(systemName: "info.circle").foregroundStyle(Color("AccentColor"))
@@ -5343,8 +5333,9 @@ struct SettingsView: View {
                             DeviceQuietView(device: device)
                         } label: {
                             AdaptiveLabeledValue(title: lang.t("定时静音 / 关机"), trailingInStack: true) {
-                                Text(device.quiet_fly == true ? lang.t("关机中") : lang.t("设置"))
-                                    .foregroundStyle(device.quiet_fly == true ? Color.orange : Color.secondary)
+                                if device.quiet_fly == true {
+                                    Text(lang.t("关机中")).foregroundStyle(Color.orange)
+                                }
                             }
                         }
                         if device.log_supported == true {
@@ -5472,7 +5463,7 @@ struct SettingsView: View {
                     }
                     NavigationLink {
                         List {
-                            NavigationLink(lang.t("Telegram 设置")) {
+                            NavigationLink("Telegram") {
                                 TelegramSettingsView().environmentObject(store)
                             }
                             ForEach(NotifyChannelKind.allCases) { kind in
@@ -6016,9 +6007,8 @@ struct NotifyChannelView: View {
             } header: { Text(lang.t("转发设置")) } footer: { Text(lang.t(kind.hint)) }
             Section {
                 TextField(lang.t("关键词"), text: $keywords)
-            } footer: { Text(lang.t("用逗号分隔。留空表示全部转发。写成 /内容/ 就是正则，例如 /验证码.*[0-9]{6}/。")) }
+            } footer: { Text(lang.t("逗号分隔，留空全部转发；/内容/ 为正则。")) }
             Section {
-                Button(lang.t("保存")) { Task { await perform(nil, success: "已保存") } }
                 Button(lang.t("发送测试消息")) { Task { await perform("test", success: "已发送，请到对应应用查看。") } }
                     .disabled(!configured)
                 Button(lang.t("删除这个渠道"), role: .destructive) { Task { await perform("delete", success: "已保存") } }
@@ -6029,7 +6019,15 @@ struct NotifyChannelView: View {
                 Section { Text(message).font(.footnote).foregroundStyle(.secondary) }
             }
         }
+        .compactSections()
         .navigationTitle(lang.t(kind.title))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(lang.t("保存")) { Task { await perform(nil, success: "已保存") } }
+                    .disabled(store.busy || !store.connected)
+            }
+        }
         .task { await load() }
     }
 }
@@ -6117,20 +6115,9 @@ struct TelegramSettingsView: View {
                         copy: copyToken,
                         canCopy: tokenSaved || !token.isEmpty)
             } header: { Text("Bot Token") } footer: {
-                Text(hint.isEmpty ? lang.t("服务器按你的账户把短信、来电和转写转发到这里。Token 只在你点复制时才会从服务器取回。") : hint)
+                if !hint.isEmpty { Text(hint) }
             }
             Section {
-                Button(lang.t("保存 Telegram")) {
-                    Task {
-                        var error = await store.saveTelegram(enabled: enabled, chatID: chatID, botToken: token)
-                        if error == nil { error = await store.save() }
-                        alertTitle = error == nil ? lang.t("已保存") : lang.t("保存失败")
-                        alertMessage = error ?? lang.t("服务器已确认：Telegram 设置已生效")
-                        showAlert = true
-                        if error == nil { await load() }
-                    }
-                }
-                .disabled(!store.connected || store.busy)
                 Button(lang.t("发送测试消息")) {
                     Task {
                         let error = await store.testTelegram()
@@ -6142,9 +6129,24 @@ struct TelegramSettingsView: View {
                 .disabled(!store.connected || store.busy || !enabled)
             }
         }
-        .scrollContentBackground(.hidden).background(Color(.systemBackground))
-        .navigationTitle(lang.t("Telegram 设置"))
+        .compactSections()
+        .navigationTitle("Telegram")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(lang.t("保存")) {
+                    Task {
+                        var error = await store.saveTelegram(enabled: enabled, chatID: chatID, botToken: token)
+                        if error == nil { error = await store.save() }
+                        alertTitle = error == nil ? lang.t("已保存") : lang.t("保存失败")
+                        alertMessage = error ?? lang.t("服务器已确认：Telegram 设置已生效")
+                        showAlert = true
+                        if error == nil { await load() }
+                    }
+                }
+                .disabled(!store.connected || store.busy)
+            }
+        }
         .alert(alertTitle, isPresented: $showAlert) {
             Button(lang.t("好"), role: .cancel) { }
         } message: { Text(alertMessage) }
@@ -6884,25 +6886,22 @@ struct AdminDeviceView: View {
     var body: some View {
         List {
             Section {
-                LabeledContent(lang.t("状态"), value: device.online ? lang.t("在线") : lang.t("离线"))
+                LabeledContent(lang.t("状态")) {
+                    Text(device.online ? lang.t("在线") : lang.t("离线"))
+                        .foregroundStyle(device.online ? Color.green : Color.secondary)
+                }
                 LabeledContent(lang.t("机主"), value: device.claimed ? device.owner_email : lang.t("无主（设备池）"))
                 LabeledContent("IMEI", value: device.imei.isEmpty ? "—" : device.imei)
                 LabeledContent(lang.t("手机号"), value: device.number.isEmpty ? "—" : device.number)
                 LabeledContent(lang.t("版本"), value: device.version.isEmpty ? "—" : device.version)
                 LabeledContent(lang.t("型号"), value: device.model.isEmpty ? "—" : device.model)
-                LabeledContent(lang.t("网络"), value: device.net.isEmpty ? "—" : device.net)
+                LabeledContent(lang.t("网络"), value: device.net.isEmpty ? "—" : netLinkName(device.net))
                 if let seen = device.last_seen {
                     LabeledContent(lang.t("最后心跳"), value: Date(timeIntervalSince1970: seen).formatted(date: .abbreviated, time: .shortened))
                 }
                 if device.transfer_pending {
                     Text(lang.t("有一个转让等待对方确认")).font(.footnote).foregroundStyle(.secondary)
                 }
-            }
-            if device.claimed {
-                Section {
-                    Button(lang.t("收回到设备池"), role: .destructive) { confirmReclaim = true }.disabled(store.busy)
-                    if let error { Text(error).font(.footnote).foregroundStyle(.red) }
-                } footer: { Text(lang.t("收回 = 解除这台设备和机主的绑定；机主以前的短信、通话、录音仍留在机主账户里。")) }
             }
             Section {
                 Picker("", selection: $kind) {
@@ -6928,9 +6927,15 @@ struct AdminDeviceView: View {
                         }.font(.caption2).foregroundStyle(.secondary)
                     }
                 }
-            } header: { Text(lang.t("内容（只读）")) }
-              footer: { Text(lang.t("管理员只能查看，不能用别人的设备打电话、收发短信；录音只显示记录，不能播放。")) }
+            }
+            if device.claimed {
+                Section {
+                    Button(lang.t("收回到设备池"), role: .destructive) { confirmReclaim = true }.disabled(store.busy)
+                    if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+                }
+            }
         }
+        .compactSections()
         .navigationTitle(device.name.isEmpty ? "#\(device.id)" : device.name)
         .task(id: kind) {
             loading = true
@@ -6945,7 +6950,7 @@ struct AdminDeviceView: View {
                     if error == nil { dismiss() }
                 }
             }
-        } message: { Text(device.owner_email) }
+        } message: { Text(device.owner_email + "\n" + lang.t("解除和机主的绑定，机主的短信、通话、录音仍留在机主账户里。")) }
     }
 }
 
