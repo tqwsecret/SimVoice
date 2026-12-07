@@ -277,7 +277,7 @@ enum L10n {
         "服务器没有返回设置确认，请重试": "The server returned no confirmation; try again",
         "保存失败，请检查网络后重试": "Save failed; check the network and try again",
         // 按网关分区的接听设置 + App 设置
-        "接听设置": "Answering", "保存这台 SIM 的设置": "Save this SIM's settings",
+        "接听设置": "Answering", "移除": "Remove", "转让": "Transfer", "重命名": "Rename", "通话连接": "Call connection", "保存这台 SIM 的设置": "Save this SIM's settings",
         "App 设置": "App settings",
         // 账户（App↔服务器）与设备（网关↔VPS）分开后的新词条。
         "账户": "Account", "手机号": "Phone number", "IMEI": "IMEI",
@@ -1127,8 +1127,6 @@ struct DeviceWiFiRows: View {
                     Text(ByteCountFormatter.string(fromByteCount: Int64(used), countStyle: .file))
                         .foregroundStyle(used > 0 ? Color.red : Color.secondary)
                 }
-                Text(lang.t("设备自己报告的用量，不是运营商账单；应当一直为 0。"))
-                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
     }
@@ -1966,18 +1964,14 @@ struct DeviceRebootRow: View {
     private var status: String? {
         if device.reboot_pending == true { return lang.t("已请求重启，等设备空闲后执行") }
         // 有脚本更新时先更新：升级本身会重启一次，再点重启会多停一次。
-        if updateWaiting { return lang.t("有脚本更新，先更新脚本；设备装好后会自动重启。") }
         if device.reboot_supported != true { return lang.t("这台设备的脚本太旧，先更新脚本再重启。") }
-        if !device.online { return lang.t("设备不在线，暂时不能重启。") }
         return nil
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Button { showConfirm = true } label: {
-                Label(lang.t("一键重启"), systemImage: "arrow.clockwise")
-            }
-            .disabled(!canReboot)
+        VStack(alignment: .trailing, spacing: 4) {
+            Button(lang.t("一键重启")) { showConfirm = true }
+                .disabled(!canReboot)
             if let status {
                 Text(status).font(.footnote).foregroundStyle(.secondary)
             }
@@ -5003,7 +4997,11 @@ struct SettingsView: View {
     private var visibleNotice: String {
         let routine = ["设备在线", "Device online",
                        "接口已连接 · 设备离线；显示已同步短信", "API connected · device offline; showing synced messages"]
-        return routine.contains(store.notice) ? "" : store.notice
+        for text in routine {
+            if store.notice == text { return "" }
+            if store.notice.hasPrefix(text + " · ") { return String(store.notice.dropFirst(text.count + 3)) }
+        }
+        return store.notice
     }
 
     // 设备卡片：名字 + 在线圆点 + 运营商/号码；当前选中的高亮一圈。
@@ -5142,15 +5140,11 @@ struct SettingsView: View {
                     } header: { Text(lang.t("收到的设备转让")) }
                       footer: { Text(lang.t("接收后设备归你；对方以前的短信、通话、录音仍留在对方账户里。")) }
                 }
-                if store.isAdmin {
-                    Section {
-                        NavigationLink { AdminView().environmentObject(store) } label: {
-                            Label(lang.t("管理"), systemImage: "server.rack")
-                        }
-                    } footer: { Text(lang.t("管理员：查看全部设备的状态、手机号和内容（只读），收回设备，管理回收站。")) }
-                }
                 // 左上角账户头像占位（多账户以后再做）；下面是设备区，再往下才是 App 设置。
                 Section {
+                    // 账户一块：头像、邮箱、服务器 · 分机号（绿 = 通话已连上，红 = 没连上，点一下重连），
+                    // 下面紧跟「修改密码 / 退出登录」，中间不画分隔线。
+                    VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing:14) {
                         ZStack {
                             Circle().fill(Color(.secondarySystemBackground)).frame(width:56,height:56)
@@ -5161,12 +5155,26 @@ struct SettingsView: View {
                             Text(demoEmail ?? (store.email.isEmpty ? lang.t("旧访问密钥") : store.email))
                                 .font(.title3.bold()).foregroundStyle(Color.primary)
                                 .lineLimit(1).minimumScaleFactor(0.7)
-                            Text(accountDisplay).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            HStack(spacing: 4) {
+                                Text(accountDisplay).foregroundStyle(.secondary)
+                                if !voice.sipAccount.isEmpty {
+                                    Text("·").foregroundStyle(.secondary)
+                                    Button {
+                                        Task {
+                                            await store.refresh()
+                                            if store.connected { await voice.provision(using: store) }
+                                        }
+                                    } label: {
+                                        Text(voice.sipAccount).bold()
+                                            .foregroundStyle(voice.registered || demoConnected ? Color.green : Color.red)
+                                    }.buttonStyle(.borderless)
+                                }
+                            }
+                            .font(.caption).lineLimit(1)
                         }
                         Spacer()
-                    }.padding(.vertical,6)
+                    }
                     // 邮箱登录的账号可以自己改密码；旧访问密钥登录没有密码，隐藏这一项。
-                    // 「修改密码」和「退出登录」并排放在同一行，别各占一整行。
                     HStack(spacing: 12) {
                         if !store.email.isEmpty {
                             // 列表同一行里放两个按钮必须用 borderless，否则整行是一个点击区，
@@ -5181,6 +5189,8 @@ struct SettingsView: View {
                             showLogoutConfirm = true
                         }.buttonStyle(.borderless).disabled(store.busy)
                     }
+                    }
+                    .padding(.vertical, 6)
                     .confirmationDialog(lang.t("确定退出登录？"), isPresented: $showLogoutConfirm,
                                         titleVisibility: .visible) {
                         Button(lang.t("退出登录"), role: .destructive) {
@@ -5196,36 +5206,6 @@ struct SettingsView: View {
                     }
                     if !visibleNotice.isEmpty { Text(visibleNotice).font(.footnote) }
                 }
-                Section {
-                    AdaptiveLabeledValue(title: lang.t("服务器地址"), trailingInStack: true) {
-                        Text(store.address.isEmpty ? lang.t("未设置") : store.address).foregroundStyle(.secondary)
-                    }
-                    // 分机号属于账户，不属于某张 SIM：服务器把来电转到这台手机时呼叫它。
-                    AdaptiveLabeledValue(title: lang.t("本机分机号"), trailingInStack: true) {
-                        Text(voice.sipAccount.isEmpty ? lang.t("未设置") : voice.sipAccount).foregroundStyle(.secondary)
-                    }
-                    // App 和服务器的连接：多卡后每张 SIM 的状态在下面各看各的。点这一行可以重连。
-                    Button {
-                        Task {
-                            await store.refresh()
-                            if store.connected { await voice.provision(using: store) }
-                        }
-                    } label: {
-                        AdaptiveLabeledValue(title: lang.t("APP⇄服务器"), trailingInStack: true) {
-                            if store.linkDown && !demoConnected {
-                                Text(lang.t("未连接")).foregroundStyle(Color.red)
-                            } else if voice.registered || demoConnected {
-                                Text(lang.t("已连接")).foregroundStyle(Color.green)
-                            } else {
-                                Text(lang.t("通话未连接")).foregroundStyle(Color.red)
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                } header: { Text(lang.t("本机与服务器")) } footer: {
-                    Text(lang.t("本机分机号是服务器把来电转到这台手机时用的号码，由服务器按账户分配。它不是手机号，也不是 SIM。"))
-                }
-                .disabled(store.busy)
                 // 这一区 = 绑定到本账户的 SIM；「＋ 添加 SIM」用 IMEI + 手机号认领。
                 Section {
                     if store.devices.isEmpty {
@@ -5285,11 +5265,11 @@ struct SettingsView: View {
                                 })) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(lang.t("经中转") + ((device.relay_name ?? "").isEmpty ? "" : "（\(device.relay_name!)）"))
-                                    Text(lang.t(device.relay_down == true ? "中转机暂时停了，已直连所选节点，恢复后自动切回"
-                                                : device.relay_fallback == true && device.relay != true ? "直连连不上，已自动经中转；一小时后再试直连"
-                                                : "通话先到中转机再转给所选节点，国内网络更稳"))
-                                        .font(.caption)
-                                        .foregroundStyle(device.relay_down == true || device.relay_fallback == true ? Color.orange : Color.secondary)
+                                    if device.relay_down == true {
+                                        Text(lang.t("中转机暂时停了，已直连所选节点，恢复后自动切回")).font(.caption).foregroundStyle(Color.orange)
+                                    } else if device.relay_fallback == true && device.relay != true {
+                                        Text(lang.t("直连连不上，已自动经中转；一小时后再试直连")).font(.caption).foregroundStyle(Color.orange)
+                                    }
                                 }
                             }
                             .disabled(!store.connected || store.busy || voice.hasCall)
@@ -5305,20 +5285,8 @@ struct SettingsView: View {
                                      manualFailed: store.routeTestFailed.contains(device.id),
                                      canTest: store.connected && manualSupported && device.connected,
                                      testHint: !manualSupported ? lang.t("板子升级到 1.3.35 后可以手动测速")
-                                         : (device.connected ? nil : lang.t("板子连上后才能测速")),
+                                         : nil,
                                      onTest: { Task { await store.requestRouteTest(id: device.id) } })
-                        // 出口网络：板子连主控用的公网 IP 属于哪家运营商，放在测速下面当注脚（浅蓝小字）。
-                        if let egress = device.egress {
-                            Text("\(lang.t("出口网络"))：\(egress.label)")
-                                .font(.caption)
-                                .foregroundStyle(Color.blue.opacity(0.7))
-                                .textSelection(.enabled)
-                        }
-                    }
-                    // 绑定关系属于 SIM：这张卡归哪个账户所有。
-                    AdaptiveLabeledValue(title: lang.t("SIM 绑定"), trailingInStack: true) {
-                        Text(store.selectedDeviceInfo == nil ? lang.t("未绑定") : lang.t("已绑定到本账户"))
-                            .foregroundStyle(.secondary)
                     }
                     // SIM 卡归属地：拨号不带「+」时补哪个国家码由这张卡决定（加拿大 +1 / 大陆 +86…）。
                     AdaptiveLabeledValue(title: lang.t("SIM 卡归属地"), trailingInStack: true) {
@@ -5364,8 +5332,13 @@ struct SettingsView: View {
                         AdaptiveLabeledValue(title: lang.t("固件版本"), trailingInStack: true) {
                             Text(device.version ?? lang.t("未上报")).foregroundStyle(.secondary)
                         }
-                        DeviceUpdateRow(device: device, callActive: voice.hasCall)
-                        DeviceRebootRow(device: device, callActive: voice.hasCall)
+                        // 更新脚本和重启放一行；同一行两个按钮必须 borderless，否则点一下两个都触发。
+                        HStack(alignment: .top) {
+                            DeviceUpdateRow(device: device, callActive: voice.hasCall)
+                            Spacer(minLength: 12)
+                            DeviceRebootRow(device: device, callActive: voice.hasCall)
+                        }
+                        .buttonStyle(.borderless)
                         NavigationLink {
                             DeviceQuietView(device: device)
                         } label: {
@@ -5386,8 +5359,27 @@ struct SettingsView: View {
                         }
                     }
                     if let device = store.selectedDeviceInfo {
-                        Text(lang.t("接听设置")).font(.footnote).foregroundStyle(.secondary)
-                            .padding(.top, 10).listRowSeparator(.hidden)
+                        HStack {
+                            Text(lang.t("接听设置")).font(.footnote).foregroundStyle(.secondary)
+                            Spacer()
+                            Button(lang.t("保存")) {
+                                Task {
+                                    let error = await store.saveGatewaySettings(deviceID: device.id,
+                                        answerMode: gwAnswerMode, answerDelay: gwAnswerDelay,
+                                        recording: gwRecording, transcribeLanguage: gwTranscribeLanguage)
+                                    gwSaveTitle = error == nil ? lang.t("已保存") : lang.t("保存失败")
+                                    gwSaveMessage = error ?? lang.t("服务器已确认：这台 SIM 的设置已生效")
+                                    showGwSaveAlert = true
+                                }
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .buttonStyle(.borderless)
+                            .disabled(!store.connected || store.busy)
+                        }
+                        .padding(.top, 10).listRowSeparator(.hidden)
+                        .alert(gwSaveTitle, isPresented: $showGwSaveAlert) {
+                            Button(lang.t("好"), role: .cancel) { }
+                        } message: { Text(gwSaveMessage) }
                         Picker(lang.t("自动接听"), selection: $gwAnswerMode) {
                             Text(lang.t("关闭", "off")).tag("off")
                             Text(lang.t("服务器立即接听")).tag("immediate")
@@ -5406,29 +5398,24 @@ struct SettingsView: View {
                             Text("中文").tag("zh")
                             Text("English").tag("en")
                         }
-                        Button(lang.t("保存这台 SIM 的设置")) {
-                            Task {
-                                let error = await store.saveGatewaySettings(deviceID: device.id,
-                                    answerMode: gwAnswerMode, answerDelay: gwAnswerDelay,
-                                    recording: gwRecording, transcribeLanguage: gwTranscribeLanguage)
-                                gwSaveTitle = error == nil ? lang.t("已保存") : lang.t("保存失败")
-                                gwSaveMessage = error ?? lang.t("服务器已确认：这台 SIM 的设置已生效")
-                                showGwSaveAlert = true
-                            }
-                        }
-                        .disabled(!store.connected || store.busy)
-                        .alert(gwSaveTitle, isPresented: $showGwSaveAlert) {
-                            Button(lang.t("好"), role: .cancel) { }
-                        } message: { Text(gwSaveMessage) }
                     }
-                    // 管理：给这张 SIM 改名（多张时）。
-                    if store.devices.count > 1, let device = store.selectedDeviceInfo {
-                        Button(lang.t("重命名这台 SIM")) { renameText = device.name; showRename = true }
-                            .disabled(!store.connected || store.busy)
-                    }
-                    // 管理：转让、移除这台设备。
+                    // 管理：重命名（多张时）/ 转让 / 移除，放一行。
                     if let device = store.selectedDeviceInfo {
-                        if let pending = store.transfers.outgoing.first(where: { $0.device_id == device.id }) {
+                        let pending = store.transfers.outgoing.first(where: { $0.device_id == device.id })
+                        HStack {
+                            if store.devices.count > 1 {
+                                Button(lang.t("重命名")) { renameText = device.name; showRename = true }
+                                Spacer()
+                            }
+                            if pending == nil {
+                                Button(lang.t("转让")) { transferEmail = ""; transferTarget = device }
+                                Spacer()
+                            }
+                            Button(lang.t("移除"), role: .destructive) { removeTarget = device }
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(!store.connected || store.busy)
+                        if let pending {
                             HStack {
                                 Text("\(lang.t("等待对方确认")) · \(pending.to_email ?? "")").font(.footnote).foregroundStyle(.secondary)
                                 Spacer()
@@ -5436,19 +5423,12 @@ struct SettingsView: View {
                                     Task { deviceActionError = await store.actOnTransfer(pending, action: "cancel") }
                                 }.disabled(store.busy)
                             }
-                        } else {
-                            Button(lang.t("转让给别人")) { transferEmail = ""; transferTarget = device }
-                                .disabled(!store.connected || store.busy)
                         }
-                        Button(lang.t("移除这台设备"), role: .destructive) { removeTarget = device }
-                            .disabled(!store.connected || store.busy)
                     }
                     if let deviceActionError {
                         Text(deviceActionError).font(.footnote).foregroundStyle(.red)
                     }
-                } header: { Text(lang.t("SIM")) } footer: {
-                    Text(lang.t("每台 SIM 的接听设置只对这台生效；短信 / 通话 / 语音列表可在各页顶部按 SIM 筛选（也可选「全部 SIM」）。发出的短信走上面选中的这张。"))
-                }
+                } header: { Text(lang.t("SIM")) }
                 Section {
                     Picker(lang.t("界面语言"), selection: Binding(get: { lang.choice }, set: { lang.select($0) })) {
                         Text(lang.t("跟随系统")).tag("auto")
@@ -5505,14 +5485,28 @@ struct SettingsView: View {
                 } header: { Text(lang.t("App 设置")) }
                 .disabled(store.busy)
                 Section {
-                    NavigationLink(lang.t("Telegram 设置")) {
-                        TelegramSettingsView().environmentObject(store)
+                    NavigationLink {
+                        List {
+                            NavigationLink(lang.t("Telegram 设置")) {
+                                TelegramSettingsView().environmentObject(store)
+                            }
+                            ForEach(NotifyChannelKind.allCases) { kind in
+                                NavigationLink(lang.t(kind.title)) { NotifyChannelView(kind: kind) }
+                            }
+                        }
+                        .navigationTitle(lang.t("第三方通知"))
+                    } label: {
+                        Label(lang.t("第三方通知"), systemImage: "bell.badge")
                     }
-                    ForEach(NotifyChannelKind.allCases) { kind in
-                        NavigationLink(lang.t(kind.title)) { NotifyChannelView(kind: kind) }
-                    }
-                } header: { Text(lang.t("第三方通知")) }
+                }
                 // 最底部：版本和隐私政策，然后是注销。
+                if store.isAdmin {
+                    Section {
+                        NavigationLink { AdminView().environmentObject(store) } label: {
+                            Label(lang.t("管理"), systemImage: "server.rack")
+                        }
+                    }
+                }
                 Section {
                     AdaptiveLabeledValue(title: lang.t("App 版本"), trailingInStack: true) {
                         Text(appVersion).foregroundStyle(.secondary)
@@ -5538,8 +5532,6 @@ struct SettingsView: View {
                             Button(lang.t("注销账户"), role: .destructive) { showDeleteAccount = true }
                                 .disabled(store.busy)
                         }
-                    } footer: {
-                        Text(lang.t("申请后有 7 天等待期，可随时撤销；期满后账户和数据会被永久删除。"))
                     }
                 }
             }.scrollContentBackground(.hidden).background(Color(.systemBackground)).navigationTitle(lang.t("设置"))
