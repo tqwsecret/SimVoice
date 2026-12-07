@@ -5470,21 +5470,6 @@ struct SettingsView: View {
                         Text("180 " + lang.t("天") + lang.t("（6 个月）")).tag(180)
                         Text(lang.t("永久")).tag(0)
                     }
-                    Button(lang.t("保存偏好")) {
-                        Task {
-                            let error = await store.save()
-                            appSaveTitle = error == nil ? lang.t("已保存") : lang.t("保存失败")
-                            appSaveMessage = error ?? lang.t("服务器已确认：App 设置已生效")
-                            showAppSaveAlert = true
-                        }
-                    }
-                    .disabled(!store.connected || store.busy)
-                    .alert(appSaveTitle, isPresented: $showAppSaveAlert) {
-                        Button(lang.t("好"), role: .cancel) { }
-                    } message: { Text(appSaveMessage) }
-                } header: { Text(lang.t("App 设置")) }
-                .disabled(store.busy)
-                Section {
                     NavigationLink {
                         List {
                             NavigationLink(lang.t("Telegram 设置")) {
@@ -5496,26 +5481,38 @@ struct SettingsView: View {
                         }
                         .navigationTitle(lang.t("第三方通知"))
                     } label: {
-                        Label(lang.t("第三方通知"), systemImage: "bell.badge")
+                        Text(lang.t("第三方通知"))
                     }
-                }
-                // 最底部：版本和隐私政策，然后是注销。
-                if store.isAdmin {
-                    Section {
-                        NavigationLink { AdminView().environmentObject(store) } label: {
-                            Label(lang.t("管理"), systemImage: "server.rack")
+                    if store.isAdmin {
+                        NavigationLink(lang.t("管理")) { AdminView().environmentObject(store) }
+                    }
+                } header: {
+                    HStack {
+                        Text(lang.t("App 设置"))
+                        Spacer()
+                        Button(lang.t("保存")) {
+                            Task {
+                                let error = await store.save()
+                                appSaveTitle = error == nil ? lang.t("已保存") : lang.t("保存失败")
+                                appSaveMessage = error ?? lang.t("服务器已确认：App 设置已生效")
+                                showAppSaveAlert = true
+                            }
                         }
+                        .font(.subheadline.weight(.semibold)).textCase(nil)
+                        .disabled(!store.connected || store.busy)
                     }
                 }
+                .disabled(store.busy)
+                .alert(appSaveTitle, isPresented: $showAppSaveAlert) {
+                    Button(lang.t("好"), role: .cancel) { }
+                } message: { Text(appSaveMessage) }
                 Section {
                     AdaptiveLabeledValue(title: lang.t("App 版本"), trailingInStack: true) {
                         Text(appVersion).foregroundStyle(.secondary)
                     }
                     Button(lang.t("隐私政策")) { showPrivacy = true }
                     NavigationLink(lang.t("开源许可")) { OpenSourceLicensesView() }
-                } header: { Text(lang.t("关于")) }
-                if !store.email.isEmpty {
-                    Section {
+                    if !store.email.isEmpty {
                         if let purgeAt = store.deletionPurgeAt {
                             Text("\(lang.t("账户将于以下时间删除：")) \(purgeAt.formatted(.dateTime.year().month().day().hour().minute().locale(Locale(identifier: L10n.code == "en" ? "en_CA" : "zh_CN"))))")
                                 .foregroundStyle(Color.red)
@@ -5533,8 +5530,8 @@ struct SettingsView: View {
                                 .disabled(store.busy)
                         }
                     }
-                }
-            }.scrollContentBackground(.hidden).background(Color(.systemBackground)).navigationTitle(lang.t("设置"))
+                } header: { Text(lang.t("关于")) }
+            }.compactSections().scrollContentBackground(.hidden).background(Color(.systemBackground)).navigationTitle(lang.t("设置"))
             // 设置现在是从各页右上角齿轮弹出的 sheet，需要一个明确的「关闭」
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(lang.t("关闭", "close")) { dismiss() } } }
             // 地址/密钥草稿已随邮箱登录移除，这里只刷新通知权限和网关设置。

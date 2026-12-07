@@ -191,3 +191,9 @@ struct EmptyState: View {
     }
 }
 
+extension View {
+    /// 列表块之间的间距收紧（iOS 17 起有效）。
+    @ViewBuilder func compactSections() -> some View {
+        if #available(iOS 17.0, *) { self.listSectionSpacing(.compact) } else { self }
+    }
+}
