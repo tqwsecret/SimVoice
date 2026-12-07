@@ -7,7 +7,7 @@
 (() => {
   "use strict";
 
-  const WEB_VERSION = "20261130a";
+  const WEB_VERSION = "20261207a";
   const POLL_MS = 10000;   // 新短信和通话最多延迟约 10 秒；后台标签页可能被浏览器放慢
 
   const $ = (id) => document.getElementById(id);
@@ -1390,6 +1390,39 @@
   const deviceForm = { id: 0, loaded: false, answer_mode: "off", answer_delay: 20, recording: "off", transcribe_language: "auto" };
   let deviceSettingsLoadGen = 0;
   let quietLoadGen = 0;
+  // 上网方式（/network，和 App「上网方式」页同一套接口）。
+  const netForm = { id: 0, loaded: false, info: null, error: "" };
+  async function loadNetwork(device, sheet, force) {
+    if (!device || (!force && netForm.id === device.id && netForm.loaded)) return;
+    netForm.id = device.id; netForm.loaded = false; netForm.error = "";
+    try { netForm.info = await api(`/v1/devices/${device.id}/network`); netForm.loaded = true; }
+    catch (error) { netForm.info = null; netForm.error = error.message || "读不到"; }
+    if (netForm.id === device.id && sheet && sheets.includes(sheet)) sheet.render();
+  }
+  const NET_MODES = [["auto", "自动（Wi‑Fi → 桥接 → 4G）"], ["wifi", "Wi‑Fi 优先"], ["usb", "电脑桥接优先"], ["cellular", "4G 优先"]];
+  const CELL_MODES = [["allow", "允许"], ["off", "关闭（只用 Wi‑Fi / 桥接）"]];
+  const netCommandText = (cmd) => !cmd ? "" : cmd.phase === "done" ? "上次切换已完成"
+    : cmd.phase === "failed" ? `上次切换失败${cmd.reason ? "：" + cmd.reason : ""}` : "正在切换，等板子确认…";
+  function routeTestText(test) {
+    if (!test) return "还没测过";
+    const when = test.at ? fullStamp(new Date(test.at * 1000)) : "";
+    return `${String(test.route || "").toUpperCase()} · 丢包 ${test.loss}% · 平均 ${test.avg ?? "-"} ms · 最慢 ${test.max ?? "-"} ms${when ? " · " + when : ""}`;
+  }
+  function logLine(item) {
+    const at = item.at ? new Date(item.at * 1000).toLocaleTimeString() : "";
+    return `${at} ${item.lv || ""} ${item.t || ""} ${item.line || ""}`;
+  }
+  // 日志查看：整屏只读文本框 + 关闭按钮。
+  function showText(text) {
+    const box = document.createElement("textarea");
+    box.readOnly = true; box.value = text;
+    box.style.cssText = "position:fixed;inset:5vh 4vw;width:92vw;height:82vh;z-index:9999;font:12px ui-monospace,monospace;padding:10px;border-radius:12px;border:1px solid #ccc;background:var(--bg,#fff);color:inherit";
+    const close = document.createElement("button");
+    close.textContent = "关闭"; close.type = "button";
+    close.style.cssText = "position:fixed;right:6vw;bottom:7vh;z-index:10000;padding:8px 18px;border-radius:10px;border:0;background:#1f6feb;color:#fff";
+    close.onclick = () => { box.parentNode.removeChild(box); close.parentNode.removeChild(close); };
+    document.body.append(box, close);
+  }
   // 定时静音 / 关机（和 App 共用同一套 /quiet 接口）。时段是「开始/结束 + 星期」，不是列表。
   const quietForm = { id: 0, loaded: false, mode: "off", start: "23:00", end: "07:00",
     days: [0, 1, 2, 3, 4, 5, 6], tz: "Asia/Shanghai", tzFollow: true, answer: false,
@@ -1506,6 +1539,11 @@
             <span class="link-node ${S.linkDown ? "bad" : "ok"}">${ICON.server}服务器</span>
           </span>${simStatus(device)}</div>
         ${device && (device.routes || []).length > 1 ? select("st-route", "语音线路", device.routes.map((r) => [r, r.toUpperCase()]), device.route || "us1") : ""}
+        ${device && device.relay_available ? `${toggle("st-relay", "经中转" + (device.relay_name ? `（${device.relay_name}）` : ""), device.relay === true)}
+          <div class="note-cell" style="padding-top:0">${esc(device.relay_down ? "中转机暂时停了，已直连所选节点，恢复后自动切回"
+            : device.relay_fallback && !device.relay ? "直连连不上，已自动经中转；一小时后再试直连" : "通话先到中转机再转给所选节点，国内网络更稳")}</div>` : ""}
+        ${device && device.sip_endpoint ? `<button class="cell btn" type="button" id="st-route-test" ${device.online ? "" : "disabled"}>测这条线路（10 秒）</button>
+          <div class="note-cell" style="padding-top:0">${esc(routeTestText(device.route_test))}</div>` : ""}
         ${field("SIM 绑定", device ? "已绑定到本账户" : "未绑定")}
         ${field("SIM 卡归属地", country ? esc(`${country[0]}  +${country[1]}`) : '<span class="orange">未识别</span>')}
         ${field("IMEI", esc((device && device.imei) || "未上报"))}
@@ -1522,6 +1560,16 @@
             ${device.wifi_pending ? '<div class="note-cell">已保存，等设备应用</div>' : ""}
           ` : field("WiFi 名称", "这台设备没有 WiFi。")}
           ${field("固件版本", esc(device.version || "未上报"))}
+          <div class="note-cell">上网方式</div>
+          ${netForm.loaded && netForm.info && netForm.info.supported ? `
+            ${select("st-net-mode", "主用线路", NET_MODES.filter(([v]) => v !== "wifi" || netForm.info.has_wifi), (netForm.info.state || {}).mode || "auto")}
+            ${select("st-net-cell", "这张卡的 4G 上网", CELL_MODES, ((netForm.info.state || {}).cell === "forbid" ? "off" : (netForm.info.state || {}).cell) || "allow")}
+            <button class="cell btn" type="button" id="st-net-save">保存上网方式</button>
+            ${netForm.info.command ? `<div class="note-cell" style="padding-top:0">${esc(netCommandText(netForm.info.command))}</div>` : ""}`
+            : `<div class="note-cell">${esc(netForm.error || (netForm.loaded ? "这台设备的脚本还不支持切换上网方式，请先更新" : "正在读取…"))}</div>`}
+          <div class="note-cell">诊断日志</div>
+          ${select("st-log-minutes", "上传诊断日志", [[-1, "不改"], [0, "关闭"], [30, "30 分钟"], [120, "2 小时"], [1440, "24 小时"]], -1)}
+          <div class="pair"><button type="button" id="st-log-now">立即上传一次</button><button type="button" id="st-log-view">查看日志</button></div>
           <div><button class="cell btn" type="button" id="st-update" ${canUpdate ? "" : "disabled"}>${device.update_available && device.latest_version ? `更新脚本 ${esc(device.latest_version)}` : "更新脚本"}</button>${status ? `<div class="note-cell" style="padding-top:0">${esc(status)}</div>` : ""}</div>
           <div><button class="cell btn" type="button" id="st-reboot" ${canReboot ? "" : "disabled"}>一键重启</button>${rebootStatus ? `<div class="note-cell" style="padding-top:0">${esc(rebootStatus)}</div>` : ""}</div>
           <div class="note-cell">接听设置</div>
@@ -1556,6 +1604,9 @@
           })()}
           <button class="cell btn" type="button" id="st-quiet-save" ${quietForm.error || !quietForm.loaded ? "disabled" : ""}>保存静音 / 关机设置</button>
           ${S.devices.length > 1 ? '<button class="cell btn" type="button" id="st-rename">重命名这台 SIM</button>' : ""}
+          <div class="note-cell">设备管理</div>
+          <button class="cell btn" type="button" id="st-transfer">转让给另一个账户</button>
+          <button class="cell btn red" type="button" id="st-remove">从账户里移除这台 SIM</button>
         ` : ""}
       </div><div class="section-foot">每台 SIM 的接听设置只对这台生效；短信 / 通话 / 语音列表可在各页顶部按 SIM 筛选（也可选「全部 SIM」）。发出的短信走上面选中的这张。</div></div>
 
@@ -1735,6 +1786,98 @@
         alertBox({ title: "保存失败", message: error.message });
       }
     });
+    const relay = $$("#st-relay");
+    if (relay) {
+      relay.onchange = async () => {
+        try {
+          await post(`/v1/devices/${device.id}/route`, { route: device.route || "us1", relay: relay.checked });
+          await reloadDevices();
+        } catch (error) {
+          alertBox({ title: "切换失败", message: error.message });
+        }
+        sheet.render();
+      };
+    }
+    bind("#st-route-test", async () => {
+      try {
+        await post(`/v1/devices/${device.id}/route-test`);
+        toast("已让板子测速，约 20 秒后出结果");
+        setTimeout(async () => { try { await reloadDevices(); if (sheets.includes(sheet)) sheet.render(); } catch (_) {} }, 20000);
+      } catch (error) {
+        alertBox({ title: "测速失败", message: error.message });
+      }
+    });
+    bind("#st-net-save", async () => {
+      const mode = $$("#st-net-mode").value;
+      const cell = $$("#st-net-cell").value;
+      if (cell === "off" && !await confirmBox("关闭这张卡的 4G 上网？", "关闭后板子只用 Wi‑Fi 或电脑桥接上网；它们都断了板子会离线。", "关闭", true)) return;
+      try {
+        await post(`/v1/devices/${device.id}/network`, { mode, cell });
+        toast("已发给板子，等它确认");
+        await loadNetwork(device, sheet, true);
+        setTimeout(() => loadNetwork(device, sheet, true), 8000);
+      } catch (error) {
+        alertBox({ title: "保存失败", message: error.message });
+      }
+    });
+    const logMinutes = $$("#st-log-minutes");
+    if (logMinutes) {
+      logMinutes.onchange = async () => {
+        const minutes = Number(logMinutes.value);
+        if (minutes < 0) return;
+        try {
+          await post(`/v1/devices/${device.id}/logs`, { minutes });
+          toast(minutes ? "已打开诊断日志上传" : "已关闭诊断日志上传");
+        } catch (error) {
+          alertBox({ title: "设置失败", message: error.message });
+        }
+      };
+    }
+    bind("#st-log-now", async () => {
+      try { await post(`/v1/devices/${device.id}/logs/now`); toast("已请求，板子在线时马上上传"); }
+      catch (error) { alertBox({ title: "请求失败", message: error.message }); }
+    });
+    bind("#st-log-view", async () => {
+      try {
+        const page = await api(`/v1/devices/${device.id}/logs`);
+        const lines = (page.items || []).slice(0, 300).map(logLine);
+        showText(lines.length ? lines.join("\n") : "还没有日志。先打开「上传诊断日志」或点「立即上传一次」。");
+      } catch (error) {
+        alertBox({ title: "读取失败", message: error.message });
+      }
+    });
+    bind("#st-transfer", async () => {
+      const email = await alertBox({
+        title: "转让这台 SIM",
+        message: "对方要先注册账户；对方确认后才转过去。",
+        input: { value: "", placeholder: "对方的邮箱" },
+        buttons: [{ label: "取消", value: false }, { label: "转让", value: true, strong: true }],
+      });
+      if (!email || !String(email).trim()) return;
+      try {
+        await post(`/v1/devices/${device.id}/transfer`, { email: String(email).trim() });
+        alertBox({ title: "已发出", message: "等对方确认后，这台 SIM 就归对方了。" });
+      } catch (error) {
+        alertBox({ title: "转让失败", message: error.message });
+      }
+    });
+    bind("#st-remove", async () => {
+      const mode = await alertBox({
+        title: "从账户里移除这台 SIM？",
+        message: "只移除绑定：短信和通话记录保留，板子可以重新添加。\n移除并删除信息：这台 SIM 的短信、通话记录、录音一起删除（先进回收站）。",
+        buttons: [{ label: "取消", value: false }, { label: "只移除绑定", value: "unbind" }, { label: "移除并删除信息", value: "wipe", strong: true }],
+      });
+      if (!mode) return;
+      if (!await confirmBox("再次确认", mode === "wipe" ? "移除后这台 SIM 的数据会一起删除。" : "移除后这台 SIM 不再收发短信和电话，直到重新添加。", "移除", true)) return;
+      try {
+        await post(`/v1/devices/${device.id}/remove`, { mode });
+        await reloadDevices();
+        sheet.render();
+        toast("已移除");
+      } catch (error) {
+        alertBox({ title: "移除失败", message: error.message });
+      }
+    });
     bind("#st-rename", async () => {
       const name = await alertBox({
         title: "重命名这台 SIM",
@@ -1784,6 +1927,7 @@
 
     loadDeviceSettings(device, sheet);
     loadQuiet(device, sheet);
+    loadNetwork(device, sheet);
   }
 
   async function reloadDevices() {
