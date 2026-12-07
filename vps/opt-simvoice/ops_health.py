@@ -27,9 +27,10 @@ DB_PATH = os.environ.get("SIMVOICE_APP_DB", "/var/lib/simvoice/sms.sqlite3")
 STATE_PATH = os.environ.get("SIMVOICE_OPS_STATE", "/var/lib/simvoice/ops_health_state.json")
 LOCK_PATH = os.environ.get("SIMVOICE_OPS_LOCK", "/var/lib/simvoice/ops_health.lock")
 # US2 的 WSS 经主控转发，路径取统一配置里 US2 节点的 ws_path
-_US2_HOST = SITE["voice_routes"].get("us2")
-_US2_PATH = next((w["ws_path"] for w in SITE["web_servers"] if w["host"] == _US2_HOST), "/ws-us2")
-US2_WS_URL = os.environ.get("SIMVOICE_OPS_US2_URL", "https://%s%s" % (SITE["api_host"], _US2_PATH))
+# 各语音节点经主控 nginx 隧道的 WSS 入口（/ws 是主控自己，不算）：{线路名: URL}
+_HOST_ROUTE = {host: name for name, host in (SITE.get("voice_routes") or {}).items()}
+NODE_WS_URLS = {_HOST_ROUTE.get(w["host"], w["ws_path"].lstrip("/")): "https://%s%s" % (SITE["api_host"], w["ws_path"])
+                for w in SITE.get("web_servers") or [] if w.get("ws_path") not in (None, "", "/ws")}
 OFFLINE_SECONDS = int(os.environ.get("SIMVOICE_OPS_OFFLINE_SECONDS", "600"))
 CALL_GRACE_SECONDS = int(os.environ.get("SIMVOICE_OPS_CALL_GRACE_SECONDS", "21600"))
 DISK_PERCENT = int(os.environ.get("SIMVOICE_OPS_DISK_PERCENT", "90"))
@@ -128,17 +129,19 @@ def disk_value(path="/"):
     return int(usage.used * 100 / usage.total)
 
 
-def us2_issues():
-    # US1 没有 US2 的 SSH 权限；用 nginx 的 /ws-us2 隧道探测 US2 的 Asterisk HTTP。
-    # 普通 GET 不带 Upgrade 时 Asterisk 返回 426，说明隧道和 US2 都活着；502/504 才是故障。
-    try:
-        urllib.request.urlopen(US2_WS_URL, timeout=6)
-    except urllib.error.HTTPError as error:
-        if error.code not in (400, 404, 426):
-            return {"us2": "US2 隧道返回 %d" % error.code}
-    except Exception as error:
-        return {"us2": "US2 隧道不可达（%s）" % type(error).__name__}
-    return {}
+def node_issues(urls=None):
+    # 经主控 nginx 的 /ws-<节点> 隧道探测各节点的 Asterisk HTTP（节点删了就不再探测）。
+    # 普通 GET 不带 Upgrade 时 Asterisk 返回 426，说明隧道和节点都活着；502/504 才是故障。
+    issues = {}
+    for name, url in (NODE_WS_URLS if urls is None else urls).items():
+        try:
+            urllib.request.urlopen(url, timeout=6)
+        except urllib.error.HTTPError as error:
+            if error.code not in (400, 404, 426):
+                issues[name] = "%s 隧道返回 %d" % (name.upper(), error.code)
+        except Exception as error:
+            issues[name] = "%s 隧道不可达（%s）" % (name.upper(), type(error).__name__)
+    return issues
 
 
 def load_snapshot():
@@ -201,7 +204,7 @@ def collect_issues(now=None):
     issues.update(systemd_issues())
     issues.update(https_issues())
     issues.update(disk_issue(now, disk_value("/"), "US1 /"))
-    issues.update(us2_issues())
+    issues.update(node_issues())
     return issues
 
 
