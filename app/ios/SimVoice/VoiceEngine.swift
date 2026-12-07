@@ -7,7 +7,7 @@ import WebRTC
 import Translation
 import FoundationModels
 
-/// 站点配置来自 config/config.local.jsonc，经 Config.generated.xcconfig 写进 Info.plist。
+/// 站点配置来自 vps/config.local.jsonc，经 Config.generated.xcconfig 写进 Info.plist。
 enum SiteConfig {
     private static func value(_ key: String) -> String {
         Bundle.main.object(forInfoDictionaryKey: key) as? String ?? ""

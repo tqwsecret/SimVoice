@@ -2,10 +2,10 @@
 """Air8000W 的 config.lua，以及给外部用户的「一体烧录包」（底层固件 + 脚本 + 通用身份打成一个 .soc）。
 
 用法：
-    python3 tools/make_generic_flash.py air8000w --write-config   # 写 air/8000-china/config.lua（Luatools 项目方式烧录用）
-    python3 tools/make_generic_flash.py china --check              # 只检查统一配置是否齐全
-    python3 tools/make_generic_flash.py china                      # 生成 build/flash/simvoice-generic-Air780EHV.soc
-    python3 tools/make_generic_flash.py air8000w                   # 生成 air/Air8000W-出厂烧录.soc（新买的空板子烧这一个就行）
+    python3 vps/scripts/make_generic_flash.py air8000w --write-config   # 写 air/8000-china/config.lua（Luatools 项目方式烧录用）
+    python3 vps/scripts/make_generic_flash.py china --check              # 只检查统一配置是否齐全
+    python3 vps/scripts/make_generic_flash.py china                      # 生成 build/flash/simvoice-generic-Air780EHV.soc
+    python3 vps/scripts/make_generic_flash.py air8000w                   # 生成 air/Air8000W-出厂烧录.soc（新买的空板子烧这一个就行）
 
 通用包里的 SIP 用户名/密码留空：设备认领后由服务器通过心跳自动下发。
 包内含共享设备密钥，只能点对点发给内测用户，不要公开、不要提交。
@@ -19,9 +19,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 CLI = "/Applications/Luatools.app/Contents/Resources/luatos-cli"
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "vps" / "scripts"))
 import configure  # noqa: E402
 
 
@@ -64,7 +64,7 @@ AIR8000W = {
         "APP_SMS_ENABLE": True, "SIP_ENABLE": True, "BOOT_NOTIFY": False, "SIM_TYPE": "", "PIN_CODE": "",
         # Wi‑Fi 留空：开机自动开热点配网（SimVoice-<IMEI后4位>，密码 12345678）。
         "WIFI_SSID": "", "WIFI_PASSWORD": "", "WIFI_DNS": "",
-        # 远程升级打开：主控按 IMEI 登记了升级包才会下发（tools/release_fota.py air8000w --publish --imei ...）。
+        # 远程升级打开：主控按 IMEI 登记了升级包才会下发（vps/scripts/release_fota.py air8000w --publish --imei ...）。
         "FOTA_ENABLE": True, "FOTA_PROBE_ONCE": False,
         "BOARD_PROFILE": "air8000",
         # 国内板子：阿里云中转（地址 APP_RELAY_URL 沿用大陆板的统一配置）为主线路，直连美国主控为备用（api_route.lua）。
@@ -133,7 +133,7 @@ def main():
         values = dict(board.get("lua") or {})
         values["BOARD_PROFILE"] = configure.BOARD_FOLDERS[args.board][0][1]
     if not values:
-        raise SystemExit("统一配置里没有这块板的 config 内容：先运行 python3 tools/configure.py import-boards")
+        raise SystemExit("统一配置里没有这块板的 config 内容：先运行 python3 vps/scripts/configure.py import-boards")
     token = values.get("APP_DEVICE_TOKEN")
     if not isinstance(token, str) or len(token) < 32:
         raise SystemExit("统一配置里缺少设备共享密钥，先运行 import-boards / import-server")

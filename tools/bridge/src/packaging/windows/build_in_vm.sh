@@ -44,7 +44,7 @@ XML
 
 cp "$HERE/SimVoiceBridge.cs" "$WORK/"
 # 测速用的服务器列表从统一配置生成
-python3 "$BRIDGE/../../tools/configure.py" speed-servers csharp > "$WORK/Servers.generated.cs"
+python3 "$BRIDGE/../../../vps/scripts/configure.py" speed-servers csharp > "$WORK/Servers.generated.cs"
 # 经 Parallels 共享目录把源码交给虚拟机。
 SHARE="$HOME/Downloads/simvoice-win-build"
 mkdir -p "$SHARE"

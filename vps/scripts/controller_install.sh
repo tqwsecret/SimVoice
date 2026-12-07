@@ -363,12 +363,12 @@ sleep 3
 
 # ---- 9. 自动更新（开机先更新 + 每 10 分钟同步）----
 info "[9/9] 安装自动更新（开机更新 + 每 10 分钟 + 自动重启）"
-if [ -f "$APP_DIR/tools/install_update_timer.sh" ]; then
-  bash "$APP_DIR/tools/install_update_timer.sh" 10m >/dev/null 2>&1 \
+if [ -f "$APP_DIR/vps/scripts/install_update_timer.sh" ]; then
+  bash "$APP_DIR/vps/scripts/install_update_timer.sh" 10m >/dev/null 2>&1 \
     && ok "自动更新已启用（开机先更新 + 每 10 分钟）" \
-    || warn "自动更新安装失败，稍后可重跑 /opt/simvoice/tools/install_update_timer.sh"
+    || warn "自动更新安装失败，稍后可重跑 /opt/simvoice/vps/scripts/install_update_timer.sh"
 else
-  warn "没找到 tools/install_update_timer.sh，自动更新跳过"
+  warn "没找到 vps/scripts/install_update_timer.sh，自动更新跳过"
 fi
 
 # ---- 自检 ----

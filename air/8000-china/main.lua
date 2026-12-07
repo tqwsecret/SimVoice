@@ -278,7 +278,7 @@ sys.taskInit(function()
         return
     end
     -- 远程升级默认打开；config.lua 写 FOTA_ENABLE=false 才关闭。
-    -- 主控只给按 IMEI 登记了升级包的设备下发（tools/release_fota.py），没登记就是「无需升级」。
+    -- 主控只给按 IMEI 登记了升级包的设备下发（vps/scripts/release_fota.py），没登记就是「无需升级」。
     -- 台架上可设 FOTA_PROBE_ONCE=true：只发一次「检查」请求、不下载，日志看它走哪条线。
     local waited = 0
     while waited < 5 * 60 * 1000 and not net_manager.ready() do

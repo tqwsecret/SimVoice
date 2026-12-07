@@ -7,11 +7,11 @@
 #
 # 用法：
 #   # 主控已经生成好带 token 的命令时（推荐，全自动，含注册公钥）
-#   curl -fsSL .../tools/node_install.sh | sudo bash -s -- \
+#   curl -fsSL .../vps/scripts/node_install.sh | sudo bash -s -- \
 #     --enroll https://<主控域名>/v1/node/enroll --token <token> --name us3
 #
 #   # 老用法（只部署，最后打印公钥让人手工加）
-#   sudo bash tools/node_install.sh xdnode@voip.example.com us3
+#   sudo bash vps/scripts/node_install.sh xdnode@voip.example.com us3
 #
 # 参数 1（必填）：主控的 SSH 地址，node_sync.py 会通过它拉状态/推录音
 # 参数 2（可选）：节点名，默认 hostname 或 "node-N"
@@ -239,7 +239,7 @@ local_net=127.0.0.1/32
 EOF
 
 # 拨号计划 / extensions.conf / rtp.conf / 来电脚本 / 提示音 / 语音目录权限 / WSS 隧道账号
-# 统一由 tools/node_asterisk_setup.sh 负责（见第 7 步之后），自动更新时也会再跑一遍。
+# 统一由 vps/scripts/node_asterisk_setup.sh 负责（见第 7 步之后），自动更新时也会再跑一遍。
 
 cat > "$ASTERISK_CONF/http.conf" <<'EOF'
 [general]
@@ -299,11 +299,11 @@ else
 fi
 systemctl enable --now simvoice-node-sync >/dev/null
 # 业务配置（拨号计划、来电脚本、提示音、WSS 隧道账号等），重跑安装也安全。
-if [ -f "$APP_DIR/tools/node_asterisk_setup.sh" ]; then
-  bash "$APP_DIR/tools/node_asterisk_setup.sh" && ok "拨号计划 / 来电脚本 / 隧道账号已配置" \
-    || warn "node_asterisk_setup.sh 出错，稍后可重跑：sudo bash $APP_DIR/tools/node_asterisk_setup.sh"
+if [ -f "$APP_DIR/vps/scripts/node_asterisk_setup.sh" ]; then
+  bash "$APP_DIR/vps/scripts/node_asterisk_setup.sh" && ok "拨号计划 / 来电脚本 / 隧道账号已配置" \
+    || warn "node_asterisk_setup.sh 出错，稍后可重跑：sudo bash $APP_DIR/vps/scripts/node_asterisk_setup.sh"
 else
-  warn "缺少 tools/node_asterisk_setup.sh（仓库太旧？），来电和 App 通道未配置"
+  warn "缺少 vps/scripts/node_asterisk_setup.sh（仓库太旧？），来电和 App 通道未配置"
 fi
 # 自动更新脚本以主控站点发布的版本为准（我们修好主控上的副本即可生效），没有再退回本地仓库的版本。
 if [ -n "$ENROLL_URL" ]; then
@@ -318,12 +318,14 @@ if [ -n "$ENROLL_URL" ]; then
     fi
   done
 fi
-if [ -f "$APP_DIR/tools/install_update_timer.sh" ]; then
-  bash "$APP_DIR/tools/install_update_timer.sh" 10m >/dev/null 2>&1 \
+_timer="$APP_DIR/tools/install_update_timer.sh"
+[ -f "$_timer" ] || _timer="$APP_DIR/vps/scripts/install_update_timer.sh"
+if [ -f "$_timer" ]; then
+  bash "$_timer" 10m >/dev/null 2>&1 \
     && ok "自动更新已启用（开机先更新 + 每 10 分钟同步主控）" \
-    || warn "自动更新安装失败，稍后可重跑 /opt/simvoice/tools/install_update_timer.sh"
+    || warn "自动更新安装失败，稍后可重跑 sudo bash $_timer 10m"
 else
-  warn "缺少 tools/install_update_timer.sh，自动更新跳过"
+  warn "缺少 install_update_timer.sh，自动更新跳过"
 fi
 sleep 3
 
@@ -390,7 +392,7 @@ cat <<EOF
 $PUB_KEY
 ------------------------------------
 
-（想免掉这一步：在主控上跑 sudo bash tools/enroll_node.sh <主控域名> $NODE_NAME
+（想免掉这一步：在主控上跑 sudo bash vps/scripts/enroll_node.sh <主控域名> $NODE_NAME
   会直接给出带一次性 token 的一条命令，对方重跑即可自动注册。）
 
 ======================================================================

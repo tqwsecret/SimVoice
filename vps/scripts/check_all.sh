@@ -3,8 +3,8 @@
 # SimVoice 一键三端体检
 #
 # 用法：
-#   bash tools/check_all.sh          # 全量体检（含 iOS 类型检查，较慢）
-#   bash tools/check_all.sh --fast   # 跳过 iOS 类型检查（快速）
+#   bash vps/scripts/check_all.sh          # 全量体检（含 iOS 类型检查，较慢）
+#   bash vps/scripts/check_all.sh --fast   # 跳过 iOS 类型检查（快速）
 #
 # 体检内容（全部只读，不改代码、不打印任何密钥）：
 #   1. 本机关键文件是否齐全
@@ -18,13 +18,13 @@
 # =============================================================================
 set -u
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 AIR="$ROOT/air"
 # 四个脚本文件夹：8000-china 在维护，780 三个冻结；板型只看 config.lua 的 BOARD_PROFILE。
 BOARD_DIRS=("780-canada-usb-only:air780_usb_only" "780-canada:air780" "780-china:air780" "8000-china:air8000")
 REF="$AIR/8000-china"
 SRV="$ROOT/vps/opt-simvoice"
-conf() { python3 "$ROOT/tools/configure.py" get "$1"; }
+conf() { python3 "$ROOT/vps/scripts/configure.py" get "$1"; }
 VPS="$(conf api.check_ssh)"
 API_URL="https://$(conf api.host)/v1/status"
 WEB_ROOT="$(conf api.web_root)"
@@ -52,14 +52,15 @@ FILES=(
   "vps/opt-simvoice/voice_storage.py|录音库"
   "vps/opt-simvoice/transcribe_worker.py|转写 worker"
   "vps/opt-simvoice/tg_notify.py|TG 发送器"
-  "air/LuatOS-SoC_V2054_Air780EHV_13_DTMF.soc|国内 780 底层固件（DTMF 补丁）"
-  "air/LuatOS-SoC_V2054_Air780EHN_13.soc|加拿大 780 底层固件"
   "air/LuatOS-SoC_V2056_Air8000_13.soc|8000 底层固件"
   "vps/h5/index.html|网页版入口"
   "vps/h5/app.js|网页版脚本"
   "vps/etc-asterisk/simvoice-web.conf.tmpl|网页版 WSS 传输"
   "README.md|项目说明文档"
-  "doc/private/开发历史.md|开发历史和踩坑记录（本机私有）"
+  "doc/HANDOFF.md|接续文档"
+  "doc/产品文档.md|产品文档"
+  "doc/私密.md|私密文档（本机）"
+  "air/Air8000W-出厂烧录.soc|通用出厂包（本机）"
 )
 for item in "${FILES[@]}"; do
   p="${item%%|*}"; d="${item##*|}"
@@ -72,9 +73,9 @@ bad_vars="$(python3 -c '
 import re, glob
 pat = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*(?=[^\x00-\x7F])")
 import sys
-for p in sorted(glob.glob(sys.argv[1] + "/tools/*.sh")):
+for p in sorted(glob.glob(sys.argv[1] + "/vps/scripts/*.sh")):
     for n, line in enumerate(open(p, encoding="utf-8"), 1):
-        if pat.search(line): print("%s:%d" % (p.split("/tools/")[-1], n))
+        if pat.search(line): print("%s:%d" % (p.split("/scripts/")[-1], n))
 ' "$ROOT" 2>&1)"
 if [ -z "$bad_vars" ]; then ok "工具脚本没有「变量紧跟中文标点」"; else no "工具脚本有变量紧跟中文标点（要写成 \${var}）：$(echo $bad_vars)"; fi
 
@@ -91,7 +92,7 @@ for item in "${BOARD_DIRS[@]}"; do
   # 780 三个文件夹是冻结的最后稳定版（2026-12-07 起不再跟 8000 同步），不再要求和 8000-china 一致。
 done
 grep -Eq 'WIFI_SSID *= *""' "$REF/config.lua" && ok "8000 默认不预置 Wi‑Fi（用热点配网）" || no "8000 的 config.lua 预置了 Wi‑Fi（应留空，用热点配网）"
-# Lua 5.3 语法检查 + 全局变量检查（luac 由 tools/setup_luac.sh 准备；config.lua 含凭据，不检查以免报错信息带出内容）。
+# Lua 5.3 语法检查 + 全局变量检查（luac 由 vps/scripts/setup_luac.sh 准备；config.lua 含凭据，不检查以免报错信息带出内容）。
 LUAC="${LUAC:-$HOME/Library/Caches/simvoice/lua-5.3.6/src/luac}"
 if [ -x "$LUAC" ]; then
   lbad=0; ln=0
@@ -113,23 +114,23 @@ if [ -x "$LUAC" ]; then
   LUA_BIN="$(dirname "$LUAC")/lua"
   if [ -x "$LUA_BIN" ]; then
     for board in 8000 780 780only; do
-      nm="$(cd "$ROOT" && XD_BOARD=$board "$LUA_BIN" tools/tests/test_net_manager.lua 2>&1 | tail -1)"
+      nm="$(cd "$ROOT" && XD_BOARD=$board "$LUA_BIN" vps/scripts/lua_tests/test_net_manager.lua 2>&1 | tail -1)"
       [ "$nm" = "ALL OK" ] && ok "上网管理模拟测试通过（${board}）" || no "上网管理模拟测试失败（${board}）：$nm"
     done
     for t in test_sip_recovery test_voice_route test_log_gen test_api_route; do
-      out="$(cd "$ROOT" && "$LUA_BIN" tools/tests/$t.lua 2>&1)"
+      out="$(cd "$ROOT" && "$LUA_BIN" vps/scripts/lua_tests/$t.lua 2>&1)"
       if [ $? -eq 0 ]; then ok "$t 通过"; else no "$t 失败：$(echo "$out" | tail -1)"; fi
     done
   fi
 else
-  wr "没有 luac 5.3，跳过 Lua 检查（先运行 bash tools/setup_luac.sh）"
+  wr "没有 luac 5.3，跳过 Lua 检查（先运行 bash vps/scripts/setup_luac.sh）"
 fi
 # fskv.get 没这个键时什么都不返回（不是 nil），直接当函数参数（tonumber(fskv.get(k))）在板子上报错、15 秒重启一次（2.4.3 就是这样起不来的）。
 # 要先接到变量里、加 or 默认值，或多套一层括号。任意实参位置都查（deliver(route, key, fskv.get(key)) 也算）。
 fskv_bad="$(grep -nE '[A-Za-z0-9_]\(([^()]*,)?[[:space:]]*fskv\.get\([^()]*\)' "$REF"/*.lua | grep -vE '\(\(fskv\.get|fskv\.get\([^()]*\)[[:space:]]*or' | sed "s#$REF/##")"
 if [ -z "$fskv_bad" ]; then ok "没有把 fskv.get 直接当函数参数"; else no "fskv.get 直接当参数（没键时会报错重启）：$fskv_bad"; fi
 # 打包查不出“调用排在后面才定义的 local 函数”，运行时才报错（1.3.12 心跳就是这样停的）。
-lua_order="$(python3 "$ROOT/tools/check_lua_order.py" "$REF" 2>&1)"
+lua_order="$(python3 "$ROOT/vps/scripts/check_lua_order.py" "$REF" 2>&1)"
 if [ -z "$lua_order" ]; then ok "Lua 函数定义顺序正常"; else no "Lua 函数定义顺序有问题：$lua_order"; fi
 # 脚本区 512 KB：编译后的大小要留余量。
 CLI="/Applications/Luatools.app/Contents/Resources/luatos-cli"
@@ -158,14 +159,14 @@ fi
 
 # -----------------------------------------------------------------------------
 section "3b. 统一配置与桥接"
-if [ -f "$ROOT/config/config.local.jsonc" ]; then
-  if python3 "$ROOT/tools/configure.py" write-boards --check >/dev/null 2>&1; then
+if [ -f "$ROOT/vps/config.local.jsonc" ]; then
+  if python3 "$ROOT/vps/scripts/configure.py" write-boards --check >/dev/null 2>&1; then
     ok "780 的 config.lua 与统一配置一致"
   else
-    no "780 的 config.lua 与统一配置不一致（跑 python3 tools/configure.py write-boards）"
+    no "780 的 config.lua 与统一配置不一致（跑 python3 vps/scripts/configure.py write-boards）"
   fi
 else
-  wr "没有 config/config.local.jsonc，跳过配置一致性检查"
+  wr "没有 vps/config.local.jsonc，跳过配置一致性检查"
 fi
 if [ -f "$ROOT/tools/bridge/src/test_bridge.py" ]; then
   blog="$(mktemp)"
@@ -189,7 +190,7 @@ elif [ -z "$F" ]; then
   wr "找不到 WebRTC 模块目录（DerivedData），先在 Xcode 构建一次再跑"
 else
   ilog="$(mktemp)"
-  dup_keys="$(python3 "$ROOT/tools/check_i18n_dup.py" "$ROOT/app/ios/SimVoice/SimVoiceApp.swift")"
+  dup_keys="$(python3 "$ROOT/vps/scripts/check_i18n_dup.py" "$ROOT/app/ios/SimVoice/SimVoiceApp.swift")"
   if [ -z "$dup_keys" ]; then ok "翻译表没有重复键"; else no "翻译表重复键（App 启动会崩）：$dup_keys"; fi
   ( cd "$ROOT/app/ios/SimVoice" && "$SWIFTC" -typecheck -sdk "$SDK" -target arm64-apple-ios16.0 -I "$F" -F "$F" *.swift >"$ilog" 2>&1 )
   rc=$?   # 【2026-10-17 审计修正】原来只看日志里有没有 "error:"，编译器异常退出（比如崩了）会假通过。

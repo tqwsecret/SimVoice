@@ -3,7 +3,7 @@
 
 这种写法语法没错、能打包，但运行时那个名字是 nil，调用就报错。
 1.3.12 的心跳就是这样停掉的，luatos-cli 的打包查不出来，所以单独查。
-用法：python3 tools/check_lua_order.py <目录>；有问题时退出码为 1。
+用法：python3 vps/scripts/check_lua_order.py <目录>；有问题时退出码为 1。
 """
 import re
 import sys

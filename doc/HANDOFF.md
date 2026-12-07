@@ -1,8 +1,10 @@
 # 接续文档（HANDOFF）
 
-给接手开发的人或 AI。每完成一个大版本就更新这份文档，只记"现在是什么样、下一步做什么、哪里容易踩坑"。历史细节看 git log。
+给接手开发的人或 AI。**每完成一个大版本就更新这份文档**：改第 5 节路线图的勾、在第 8 节「开发进度」末尾追加一条。只记"现在是什么样、下一步做什么、哪里容易踩坑"。
 
-最后更新：2026-12-07（阶段 1：目录整理 + 语音自动兜底）
+文档只有 4 份：根目录 `README.md`（给别人用的部署指南）、`doc/产品文档.md`（产品和开发过程）、本文件（接续）、`doc/私密.md`（机主私有：账号、地址、密钥、完整开发历史；gitignore，只在机主 Dropbox）。不要再新建文档。
+
+最后更新：2026-12-07（阶段 1b：目录再精简、文档合并成 4 份、出厂包默认英文）
 
 ---
 
@@ -15,38 +17,41 @@ SimVoice 把合宙 4G 板子上的 SIM 卡变成私有短信 / 通话网关：�
 | 角色 | 说明 |
 |---|---|
 | 主控（只有一台） | 任意有公网 HTTPS 的 Linux，24 小时开机。账号、短信、通话记录、录音、升级、日志、网页版、App 接口都在这里。同时也是语音节点 `us1`。Mac / Windows 不能当主控（依赖 Asterisk + systemd） |
-| 语音节点（可无限增加） | 任意 Linux，`tools/node_install.sh --enroll` 一键加入（主控上 `tools/enroll_node.sh` 生成带一次性 token 的命令）。端点和凭据由主控同步（`node_sync.py` ↔ `node_ingest.py`） |
+| 语音节点（可无限增加） | 任意 Linux，`vps/scripts/node_install.sh --enroll` 一键加入（主控上 `vps/scripts/enroll_node.sh` 生成带一次性 token 的命令）。端点和凭据由主控同步（`node_sync.py` ↔ `node_ingest.py`） |
 | 中转（可选） | `tools/relay`（Go，Windows 程序），必须用账号登录，每 20 秒向主控拿对照表并上报本机 IP；板子 → 中转 → 板子选的节点。Windows 上不能跑节点（没有 Asterisk），要让同一家云当节点就开一台 Linux |
 | 辅助工具 | `tools/bridge`：USB 桥接、看板子日志、给板子配 Wi‑Fi；登录后才能拉升级脚本 / 烧录包（目前只有 Windows 版做了登录，见第 5 节） |
 
-现网（机主私有信息，具体地址见本机 `config/config.local.jsonc`，不在仓库里）：主控 us1（美国）、us2/us3（美国节点，计划删除，删之前问机主）、hk（香港节点）、阿里云北京 Windows 中转。
+现网（机主私有信息，具体地址见本机 `vps/config.local.jsonc`，不在仓库里）：主控 us1（美国）、us2/us3（美国节点，计划删除，删之前问机主）、hk（香港节点）、阿里云北京 Windows 中转。
 
 ## 3. 目录
 
 ```text
-air/8000-china/      Air8000W 脚本（唯一在维护的板型）；config.lua 由 tools/make_generic_flash.py air8000w --write-config 生成，不进仓库
+air/8000-china/      Air8000W 脚本（唯一在维护的板型）；config.lua 生成、不进仓库
 air/780-*/           Air780 最后稳定版（2.4.18），冻结：不改、不发升级包；现有 780 板子继续用
+air/*.soc            底层固件和两个出厂包（本机，gitignore）：Air8000W-出厂烧录.soc（通用，无 Wi‑Fi）、Air8000W-出厂烧录-<家里 Wi‑Fi 名>.soc（机主家里，预置 Wi‑Fi；make_generic_flash.py --wifi-ssid）
 app/ios/             iOS App
-tools/bridge/        辅助工具源码（Python 核心 + Windows C# / macOS Swift / 群晖 / 飞牛打包）
-tools/relay/         中转程序（Go）
-tools/*.sh *.py      部署、节点安装、发布升级包（release_fota.py）、配置渲染（configure.py）、体检（check_all.sh）
-vps/                 服务端（Python 标准库 + Asterisk + nginx + systemd）、网页版 vps/h5
-config/              config.example.jsonc（模板）；config.local.jsonc（真实配置，gitignore）
-doc/                 文档；doc/private/ 是机主私有资料（gitignore）
+tools/bridge/        辅助工具（Python 核心 + Windows C# / macOS Swift / 群晖 / 飞牛打包）
+tools/relay/         中转程序（Go，目前只出 Windows 版）
+vps/opt-simvoice/    服务端 Python；vps/h5 网页版；vps/etc-asterisk、nginx、systemd 模板
+vps/scripts/         所有脚本：安装（controller_install / node_install / enroll_node）、自动更新（quick_update）、
+                     发布升级包（release_fota.py）、出厂包（make_generic_flash.py）、配置渲染（configure.py）、
+                     下载区（downloads.sh）、体检（check_all.sh）、板子脚本的电脑端测试（lua_tests/）
+vps/config.example.jsonc  统一配置模板；真实配置 vps/config.local.jsonc（gitignore）
+doc/                 产品文档.md、HANDOFF.md、私密.md（本机）
 ```
 
-**不能改的路径**：`vps/` 和 `tools/*.sh`。主控和所有节点的自动更新（`tools/quick_update.sh`，每 10 分钟 `git pull` 后按这些路径安装）直接用它们，改名会让全部服务器更新失败。也**不能重写 git 历史**（节点用 `git pull`）。
+**不能改的路径**：`vps/` 和 `tools/*.sh`。主控和所有节点的自动更新（`vps/scripts/quick_update.sh`，每 10 分钟 `git pull` 后按这些路径安装）直接用它们，改名会让全部服务器更新失败。也**不能重写 git 历史**（节点用 `git pull`）。
 
 ## 4. 开发 / 发布流程
 
-1. 改代码 → `bash tools/check_all.sh --fast`（Lua 检查、服务端 500+ 单测、桥接单测）。
+1. 改代码 → `bash vps/scripts/check_all.sh --fast`（Lua 检查、服务端 500+ 单测、桥接单测）。
 2. `git push origin main`。主控和节点会在 10 分钟内自动更新；要立刻生效：`ssh <主控> systemctl start simvoice-update.service`。**先推送再部署**，手工拷到服务器的文件会被自动更新冲掉。
-3. 板子脚本：改 `air/8000-china` → 改 `main.lua` 的 `VERSION` → `python3 tools/release_fota.py air8000 --publish`（所有 Air8000W 共用的升级包）。机主家里那块（预置 Wi‑Fi 的出厂包）要用 `--local-config --imei <IMEI>` 单独发，否则 Wi‑Fi 配置会被冲掉。
+3. 板子脚本：改 `air/8000-china` → 改 `main.lua` 的 `VERSION` → `python3 vps/scripts/release_fota.py air8000 --publish`（所有 Air8000W 共用的升级包）。机主家里那块（预置 Wi‑Fi 的出厂包）要用 `--local-config --imei <IMEI>` 单独发，否则 Wi‑Fi 配置会被冲掉。
 4. 机主不在家，**不要提任何需要现场操作的方案**。
 
 ## 5. 路线图（机主 2026-12-07 的需求，按顺序做）
 
-- [x] 阶段 1：目录整理（bridge → tools/bridge，node_win → tools/relay，docs → doc），删本地编译产物和旧备份；写本文档。
+- [x] 阶段 1：目录整理（tools 只留 bridge、relay；其余脚本进 vps/scripts；配置进 vps/；文档合并成 4 份），删本地编译产物和旧备份；写本文档。
 - [x] 语音自动兜底：国内板子直连节点 3 分钟连不上 → 自动经中转连同一个节点；一小时后再试直连（`server.py` 的 `check_relay_fallback`，真板演练通过）。家用烧录包默认香港直连。
 - [x] Air8000W 2.4.19：Wi‑Fi 主机名改成 `SimVoice` + MAC 后 4 位（路由器里显示）。**还没发布升级包**（见第 6 节）。
 - [ ] 阶段 2：一键删除节点（删除时把选了它的卡迁回 us1；`retired_voice_hosts` + `nodes.json`）。
@@ -58,7 +63,10 @@ doc/                 文档；doc/private/ 是机主私有资料（gitignore）
 ## 6. 当前待办 / 已知问题
 
 - Air8000W 2.4.19（主机名）已提交但未发布升级包。`wlan.hostname` 在 Air8000 固件上是否生效没有真机验证：发布后看板子日志里的 `WIFI HOSTNAME` 行和路由器设备列表。
-- 780 国内版底层固件 `LuatOS-SoC_V2054_Air780EHV_13_DTMF.soc`（DTMF 补丁版，gitignore）2026-12-07 整理时被误删，本机已没有；需要从 Dropbox 的「已删除文件」恢复到 `air/`。加拿大版 `...Air780EHN_13.soc` 已找回。
+- 780 国内版底层固件 `LuatOS-SoC_V2054_Air780EHV_13_DTMF.soc`（DTMF 补丁版）2026-12-07 整理时被误删，本机已没有（只有重烧 780 才需要；780 已冻结）。可从 Dropbox「已删除文件」恢复到 `air/`。
+- 出厂包含共享设备密钥：只用 `vps/scripts/downloads.sh push ... --user <机主邮箱>` 放到机主自己的下载区，**不要放 all/**，也不要进仓库。
+- us3 从本机 SSH 登不上（公钥不对）；如果它是 git 形态，目录调整后它的自动更新会停（运行副本被删）。计划删除 us3，删前问机主。
+- `.github/workflows/sanity.yml` 的路径还没跟着改（推送需要 GitHub 令牌带 `workflow` 权限，等机主授权）。
 - 网店、翻墙等和本项目无关的服务也跑在香港节点上（443 由 nginx 按 SNI 分流），**不要动香港节点上非 SimVoice 的东西**。
 
 ## 7. 关键代码位置
@@ -72,4 +80,11 @@ doc/                 文档；doc/private/ 是机主私有资料（gitignore）
 | 节点同步 | `vps/opt-simvoice/node_sync.py`（节点侧）、`node_ingest.py`（主控侧） |
 | 板子连主控的线路选择 | `air/8000-china/api_route.lua` |
 | 板子 Wi‑Fi | `air/8000-china/wifi_link.lua`、`wifi_setup.lua` |
-| 下载区 / 临时分享链接 | `server.py` 的 downloads、`download_share.py`、`tools/downloads.sh` |
+| 板子配网页（默认英文，手机中文时显示中文） | `air/8000-china/wifi_setup.lua` 的 `PAGE` |
+| 下载区 / 临时分享链接 | `server.py` 的 downloads、`download_share.py`、`vps/scripts/downloads.sh` |
+
+## 8. 开发进度（按时间往下追加，每条写日期、版本、做了什么、没验证的）
+
+- 2026-12-07　服务端：国内板子直连失败 3 分钟自动经中转、一小时后再试直连（真板演练通过）。
+- 2026-12-07　Air8000W 2.4.19：Wi‑Fi 主机名 `SimVoice` + MAC 后 4 位；配网页默认英文。**未发升级包、未真机验证**；两个出厂包已用 2.4.19 重打并放进机主下载区。
+- 2026-12-07　目录：tools 只留 bridge、relay；脚本进 vps/scripts（服务器运行副本路径不变）；配置进 vps/；文档合并成 README / 产品文档 / 本文件 / 私密文档；删 CONTRIBUTING、NOTICE、SECURITY（要点并入 README）、一次性测试脚本、旧手工部署脚本。

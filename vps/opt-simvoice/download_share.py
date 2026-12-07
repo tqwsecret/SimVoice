@@ -7,7 +7,7 @@
   但总共发出的字节不能超过「次数 × 文件大小」，所以靠续传绕不过次数限制。
 - 只能分享自己下载区（user-<id>/ 和 all/）里现有的文件；文件被删了链接就失效。
 
-生成 / 查看 / 撤销在主控上跑（tools/downloads.sh share / shares / unshare 会 ssh 过来调用）：
+生成 / 查看 / 撤销在主控上跑（vps/scripts/downloads.sh share / shares / unshare 会 ssh 过来调用）：
     python3 download_share.py create --db 库 --email 邮箱 --file 相对路径 [--hours 72] [--max 5]
     python3 download_share.py list   --db 库 --email 邮箱
     python3 download_share.py revoke --db 库 --email 邮箱 --id 编号

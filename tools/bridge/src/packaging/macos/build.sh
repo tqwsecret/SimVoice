@@ -7,7 +7,7 @@ BRIDGE="$(cd "$HERE/../.." && pwd)"
 ROOT="$(cd "$BRIDGE/../../.." && pwd)"
 OUT="$(cd "$BRIDGE/.." && pwd)/bin"
 VERSION="1.3.0"
-BUNDLE_ID="$(python3 "$ROOT/tools/configure.py" get bridge.macos_bundle_id)"
+BUNDLE_ID="$(python3 "$ROOT/vps/scripts/configure.py" get bridge.macos_bundle_id)"
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -15,7 +15,7 @@ APP="$WORK/SimVoice Bridge.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$OUT"
 
 # 测速用的服务器列表从统一配置生成
-python3 "$ROOT/tools/configure.py" speed-servers swift > "$WORK/Servers.generated.swift"
+python3 "$ROOT/vps/scripts/configure.py" speed-servers swift > "$WORK/Servers.generated.swift"
 for arch in arm64 x86_64; do
     xcrun swiftc -O -swift-version 5 -target "$arch-apple-macos13" -framework IOKit \
         "$HERE/BridgeCore.swift" "$HERE/SpeedTest.swift" "$WORK/Servers.generated.swift" "$HERE/main.swift" -o "$WORK/bridge-$arch"

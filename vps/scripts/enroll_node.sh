@@ -2,11 +2,11 @@
 # 在主控上运行：给一台新节点生成「一条命令」，对方粘贴后自动完成注册（含公钥）。
 #
 # 用法：
-#   sudo bash tools/enroll_node.sh us3 [节点名]
-#   sudo bash tools/enroll_node.sh us3 us3            # 主控域名可省略（自动读 site_config.json）
+#   sudo bash vps/scripts/enroll_node.sh us3 [节点名]
+#   sudo bash vps/scripts/enroll_node.sh us3 us3            # 主控域名可省略（自动读 site_config.json）
 #
 # 输出形如：
-#   curl -fsSL https://<仓库>/tools/node_install.sh | sudo bash -s -- \
+#   curl -fsSL https://<仓库>/vps/scripts/node_install.sh | sudo bash -s -- \
 #     --enroll https://user.simvoice.top/v1/node/enroll --token <一次性token> --name us3
 #
 # 对方跑完后主控自动：登记节点、建 WSS 隧道、配 nginx /ws-<名>、把节点并进线路和 App 的服务器列表。
@@ -70,7 +70,7 @@ printf '%s\n' "$EXPIRES" > "/var/lib/simvoice/enroll/$TOKEN"
 chmod 600 "/var/lib/simvoice/enroll/$TOKEN"
 
 # ---- 3. 把节点脚本挂到主控自己的网站上（不依赖 GitHub 是否已推送）----
-SCRIPT_URL="https://raw.githubusercontent.com/tqwsecret/SimVoice/main/tools/node_install.sh"
+SCRIPT_URL="https://raw.githubusercontent.com/tqwsecret/SimVoice/main/vps/scripts/node_install.sh"
 WEBROOT="/www/wwwroot/$DOMAIN"
 if [ -f "$SRC/node_install.sh" ] && [ -d "$WEBROOT" ]; then
   install -d -m 755 "$WEBROOT/n"
@@ -84,7 +84,7 @@ if [ -f "$SRC/node_install.sh" ] && [ -d "$WEBROOT" ]; then
 fi
 
 # ---- 3.5 节点要从主控下载的公开文件：提示音（不进 git）、WSS 隧道公钥 ----
-# 节点的 tools/node_asterisk_setup.sh 会取 https://$DOMAIN/n/ 下的这几个文件。
+# 节点的 vps/scripts/node_asterisk_setup.sh 会取 https://$DOMAIN/n/ 下的这几个文件。
 if [ -d "$WEBROOT" ]; then
   install -d -m 755 "$WEBROOT/n"
   for f in simvoice-greeting.wav simvoice-nobodyavail.wav; do

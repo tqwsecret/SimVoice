@@ -11,6 +11,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 # 跑 quick_update.sh；脚本自己写 /var/log/simvoice/update.log，journal 里也会留痕
+# 运行副本（不在仓库里）；仓库里的源文件是 vps/scripts/quick_update.sh，由 install_update_timer.sh 安装、quick_update.sh 自己刷新
 ExecStart=/bin/bash /opt/simvoice/tools/quick_update.sh
 StandardOutput=journal
 StandardError=journal

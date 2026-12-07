@@ -1,21 +1,21 @@
 #!/bin/bash
 # 往主控的「下载」目录放文件：辅助工具（XVoiceHelper）用账号登录后，在「脚本同步」页自动拉下来（断点续传）。
 #
-#   bash tools/downloads.sh push 通用脚本.zip                          # 所有账号都能下载（放 all/）
-#   bash tools/downloads.sh push air/Air8000W-出厂烧录.soc --user 管理员邮箱   # 含共享设备密钥的包：只放自己账号下
-#   bash tools/downloads.sh push air/8000-china --as A8000W           # 送一个文件夹（不送 config.lua），放 all/A8000W/
-#   bash tools/downloads.sh push some.soc --user me@example.com       # 只给这个账号（放 user-<id>/）
-#   bash tools/downloads.sh ls [--user 邮箱]                          # 看现在有哪些文件
-#   bash tools/downloads.sh rm <相对路径> [--user 邮箱]               # 删掉（辅助工具那边不再更新它，本地文件保留）
-#   bash tools/downloads.sh share <相对路径> --user 邮箱 [--hours 72] [--max 5]   # 生成临时下载链接（不用登录就能下）
-#   bash tools/downloads.sh shares --user 邮箱                        # 看这个账号的临时链接和下载次数
-#   bash tools/downloads.sh unshare <编号> --user 邮箱                # 提前撤销一条链接
+#   bash vps/scripts/downloads.sh push 通用脚本.zip                          # 所有账号都能下载（放 all/）
+#   bash vps/scripts/downloads.sh push air/Air8000W-出厂烧录.soc --user 管理员邮箱   # 含共享设备密钥的包：只放自己账号下
+#   bash vps/scripts/downloads.sh push air/8000-china --as A8000W           # 送一个文件夹（不送 config.lua），放 all/A8000W/
+#   bash vps/scripts/downloads.sh push some.soc --user me@example.com       # 只给这个账号（放 user-<id>/）
+#   bash vps/scripts/downloads.sh ls [--user 邮箱]                          # 看现在有哪些文件
+#   bash vps/scripts/downloads.sh rm <相对路径> [--user 邮箱]               # 删掉（辅助工具那边不再更新它，本地文件保留）
+#   bash vps/scripts/downloads.sh share <相对路径> --user 邮箱 [--hours 72] [--max 5]   # 生成临时下载链接（不用登录就能下）
+#   bash vps/scripts/downloads.sh shares --user 邮箱                        # 看这个账号的临时链接和下载次数
+#   bash vps/scripts/downloads.sh unshare <编号> --user 邮箱                # 提前撤销一条链接
 #
 # 主控上目录是 SIMVOICE_DOWNLOADS（默认 /var/lib/simvoice/downloads），只有主控程序能读，网页上直接访问不到。
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
-HOST="$(python3 tools/configure.py get api.admin_ssh)"
+HOST="$(python3 vps/scripts/configure.py get api.admin_ssh)"
 
 remote_root() {
   ssh -o BatchMode=yes "$HOST" 'v=$(grep -h "^SIMVOICE_DOWNLOADS=" /etc/simvoice.env 2>/dev/null | tail -1 | cut -d= -f2); echo "${v:-/var/lib/simvoice/downloads}"'
@@ -82,7 +82,7 @@ case "$cmd" in
       shares) ARGS=(list) ;;
       unshare) [[ "$SRC" =~ ^[0-9]+$ ]] || { echo "用法：unshare <编号> --user 邮箱"; exit 2; }; ARGS=(revoke --id "$SRC") ;;
     esac
-    API_HOST="$(python3 tools/configure.py get api.host)"
+    API_HOST="$(python3 vps/scripts/configure.py get api.host)"
     ssh -o BatchMode=yes "$HOST" "set -a; . /etc/simvoice.env; set +a
       runuser -u simvoice -- env SIMVOICE_DOWNLOADS='$BASE' python3 /opt/simvoice/download_share.py \
         --db \"\$SIMVOICE_APP_DB\" --email $(printf '%q' "$EMAIL") --host $(printf '%q' "$API_HOST") $(printf '%q ' "${ARGS[@]}")"

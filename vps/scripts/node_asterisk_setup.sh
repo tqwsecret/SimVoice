@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # 语音节点的 Asterisk 业务配置（幂等，可反复跑）：拨号计划、RTP、来电脚本、提示音、语音目录权限、WSS 隧道账号。
 #
-# 由 tools/node_install.sh 安装时调用，也由 tools/quick_update.sh 在节点每次更新代码后调用，
+# 由 vps/scripts/node_install.sh 安装时调用，也由 vps/scripts/quick_update.sh 在节点每次更新代码后调用，
 # 所以仓库里的拨号计划改了，所有节点下一轮自动更新就跟上，不用再手工补。
 #
-#   sudo bash /opt/simvoice/tools/node_asterisk_setup.sh
+#   sudo bash /opt/simvoice/vps/scripts/node_asterisk_setup.sh
 #
 # 只适用于 git 形态的节点（/opt/simvoice 是仓库）。主控和扁平部署的老节点（US2 / HK）不用它。
 # 2026-12-02 us3 上线时，下面每一项都是手工补的：缺任何一项，板子能注册但来电转不到 App、App 也拨不出去。
@@ -49,7 +49,7 @@ for f in simvoice-answer.conf simvoice-app-dialplan.conf; do
 done
 cat > "$TMP/extensions.conf" <<'X'
 ; 语音节点：来电和去电流程与主控同一份（answer / app-dialplan），设置由 node_sync 从主控同步。
-; 由 tools/node_asterisk_setup.sh 生成，不要手改。
+; 由 vps/scripts/node_asterisk_setup.sh 生成，不要手改。
 [general]
 static=yes
 writeprotect=yes
@@ -67,7 +67,7 @@ put "$AST/extensions.conf" "$TMP/extensions.conf" && DIALPLAN_CHANGED=1 || true
 
 # ---- 2. RTP：WebRTC 要 ICE + STUN（STUN 在主控上）----
 cat > "$TMP/rtp.conf" <<X
-; 由 tools/node_asterisk_setup.sh 生成，不要手改。
+; 由 vps/scripts/node_asterisk_setup.sh 生成，不要手改。
 [general]
 rtpstart=10000
 rtpend=10039

@@ -41,7 +41,7 @@ fi
 ROLE=$([ $IS_CONTROLLER = 1 ] && echo controller || echo node)
 GIT_MODE=$([ -d "$APP_DIR/.git" ] && echo 1 || echo 0)
 # 纯节点（扁平部署）只同步这三个文件：节点上的 voice_storage 等模块和主控版本不同，
-# 整体覆盖会混搭（见 tools/deploy_node.sh 的说明）。
+# 整体覆盖会混搭（节点上的 voice_storage 等和主控版本不同）。
 NODE_ONLY=0
 [ $IS_CONTROLLER = 0 ] && [ $IS_NODE = 1 ] && NODE_ONLY=1
 # --no-restart：开机时由 simvoice-boot-update.service 调用，只同步代码不重启，
@@ -71,6 +71,15 @@ if [ $GIT_MODE = 1 ]; then
     exit 2
   fi
   NEW_HEAD="$(git rev-parse HEAD)"
+  # 定时器跑的是运行副本 vps/scripts/quick_update.sh（不在仓库里，仓库里的在 vps/scripts/）。
+  # 每次拉完代码按需刷新：先写临时文件再改名，正在运行的这个旧进程读的是旧文件，不受影响。
+  if [ -f "$APP_DIR/vps/scripts/quick_update.sh" ] && ! cmp -s "$APP_DIR/vps/scripts/quick_update.sh" "$APP_DIR/tools/quick_update.sh"; then
+    install -d -m 755 "$APP_DIR/tools"
+    cp "$APP_DIR/vps/scripts/quick_update.sh" "$APP_DIR/tools/.quick_update.sh.new" \
+      && chmod 755 "$APP_DIR/tools/.quick_update.sh.new" \
+      && mv -f "$APP_DIR/tools/.quick_update.sh.new" "$APP_DIR/tools/quick_update.sh" \
+      && log "已刷新运行副本 vps/scripts/quick_update.sh"
+  fi
   if [ "$OLD_HEAD" = "$NEW_HEAD" ]; then
     log "代码已是最新（${NEW_HEAD}）"
     exit 0
@@ -225,8 +234,8 @@ if [ $restart_ok = 0 ]; then
 fi
 
 # ---- 4.5 git 形态的节点：同步拨号计划 / 来电脚本 / 提示音 / 隧道账号（幂等，内容没变就什么都不动）----
-if [ $NODE_ONLY = 1 ] && [ $GIT_MODE = 1 ] && [ -f "$APP_DIR/tools/node_asterisk_setup.sh" ]; then
-  bash "$APP_DIR/tools/node_asterisk_setup.sh" 2>&1 | tee -a "$UPDATE_LOG" || log "node_asterisk_setup.sh 出错（不影响本次更新）"
+if [ $NODE_ONLY = 1 ] && [ $GIT_MODE = 1 ] && [ -f "$APP_DIR/vps/scripts/node_asterisk_setup.sh" ]; then
+  bash "$APP_DIR/vps/scripts/node_asterisk_setup.sh" 2>&1 | tee -a "$UPDATE_LOG" || log "node_asterisk_setup.sh 出错（不影响本次更新）"
 fi
 
 # ---- 5. Asterisk 配置热重载 ----

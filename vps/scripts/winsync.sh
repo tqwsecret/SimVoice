@@ -2,20 +2,20 @@
 # 往大陆那台 Windows（ENDLESS，Luatools 电脑）送文件：放到主控，电脑上的同步终端每 15 秒自动拉下来。
 # 不用 TeamViewer 传文件；不改主控程序、不改 nginx，只在网页目录下一个私密随机目录里放文件。
 #
-#   bash tools/winsync.sh push air/8000-china   # 送一个文件夹（只送第一层文件，默认不送 config.lua）
-#   bash tools/winsync.sh push air/8000-china --with-config   # 连 config.lua（设备凭据）一起送
-#   bash tools/winsync.sh status        # 看电脑心跳：最近几次在线时间、同步结果、版本
-#   bash tools/winsync.sh wait [秒]     # 等电脑同步到刚推送的版本（默认 120 秒）
-#   bash tools/winsync.sh install-cmd   # 打印在 Windows PowerShell 里运行一次的安装命令
-#   bash tools/winsync.sh rm <名字>     # 从同步里删掉一个文件夹（电脑上也会删）
-#   bash tools/winsync.sh clean <名字>  # 同上：删主控清单 + 通知 Windows 删除本地目录（带配置的推送用完就跑这个）
+#   bash vps/scripts/winsync.sh push air/8000-china   # 送一个文件夹（只送第一层文件，默认不送 config.lua）
+#   bash vps/scripts/winsync.sh push air/8000-china --with-config   # 连 config.lua（设备凭据）一起送
+#   bash vps/scripts/winsync.sh status        # 看电脑心跳：最近几次在线时间、同步结果、版本
+#   bash vps/scripts/winsync.sh wait [秒]     # 等电脑同步到刚推送的版本（默认 120 秒）
+#   bash vps/scripts/winsync.sh install-cmd   # 打印在 Windows PowerShell 里运行一次的安装命令
+#   bash vps/scripts/winsync.sh rm <名字>     # 从同步里删掉一个文件夹（电脑上也会删）
+#   bash vps/scripts/winsync.sh clean <名字>  # 同上：删主控清单 + 通知 Windows 删除本地目录（带配置的推送用完就跑这个）
 #
 # 私密目录的随机名存在本机 ~/.config/simvoice/winsync_key（不进项目、不进 Dropbox）。
 # 里面可能有 Wi‑Fi 密码 / 设备凭据：路径不可猜、目录不列出，但别把链接发给别人。
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
-conf() { python3 tools/configure.py get "$1"; }
+conf() { python3 vps/scripts/configure.py get "$1"; }
 HOST="$(conf api.admin_ssh)"
 SITE="https://$(conf api.host)"
 WEB="$(conf api.web_root)"
@@ -35,7 +35,7 @@ publish_agent() {
   for f in xd_sync.ps1 install.ps1; do
     printf '\xef\xbb\xbf' > "$tmp/$f"
     sed -e "s/__KEY__/$KEY/g" -e "s/__ROOT__/$(printf '%s' "$WIN_ROOT" | sed 's/[\\&]/\\&/g')/g" \
-        -e "s#__SITE__#$SITE#g" "tools/winsync/$f" >> "$tmp/$f"
+        -e "s#__SITE__#$SITE#g" "vps/scripts/winsync/$f" >> "$tmp/$f"
   done
   ssh -o BatchMode=yes "$HOST" "install -d -m 755 $WEB/dl $REMOTE $REMOTE/files"
   scp -q "$tmp/xd_sync.ps1" "$tmp/install.ps1" "$HOST:$REMOTE/"
@@ -78,7 +78,7 @@ chmod 644 $REMOTE/deleted.txt"
     echo "已推送 ${NAME}（$(ls "$tmp/$NAME" | wc -l | tr -d ' ') 个文件，清单共 $((n-1)) 个）；电脑上落到 $WIN_ROOT\\$NAME"
     if [ "$WITH_CONFIG" = 0 ] && [ -f "$SRC/config.lua" ]; then echo "（没送 config.lua；要送加 --with-config）"; fi
     if [ "$WITH_CONFIG" = 1 ]; then
-      echo "⚠ 已连设备凭据一起送到电脑。烧录完成后立刻运行：bash tools/winsync.sh clean $NAME"
+      echo "⚠ 已连设备凭据一起送到电脑。烧录完成后立刻运行：bash vps/scripts/winsync.sh clean $NAME"
     fi
     ;;
   rm)

@@ -1,6 +1,6 @@
 // SimVoice 统一配置模板。
-// 复制成 config/config.local.jsonc 后填写；真实配置不进 git。
-// 改完运行：python3 tools/configure.py render
+// 复制成 vps/config.local.jsonc 后填写；真实配置不进 git。
+// 改完运行：python3 vps/scripts/configure.py render
 // 格式：JSON，只支持“整行 //”注释。
 {
   "site": {
@@ -68,7 +68,7 @@
   "bridge": {
     "macos_bundle_id": "org.example.simvoicebridge"
   },
-  // lua 里的内容会生成 air/ 下对应文件夹的 config.lua（文件夹和板型见 tools/configure.py 的 BOARD_FOLDERS）
+  // lua 里的内容会生成 air/ 下对应文件夹的 config.lua（文件夹和板型见 vps/scripts/configure.py 的 BOARD_FOLDERS）
   "boards": {
     "canada": {
       "device": 1,

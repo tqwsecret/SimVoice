@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""统一配置工具：所有部署配置都来自 config/config.local.jsonc。
+"""统一配置工具：所有部署配置都来自 vps/config.local.jsonc。
 
   render                生成服务器、Asterisk、nginx、App 需要的配置
   get <键>              读取一个值，例如 get nodes.us1.host
@@ -16,9 +16,9 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-LOCAL = ROOT / "config" / "config.local.jsonc"
-EXAMPLE = ROOT / "config" / "config.example.jsonc"
+ROOT = Path(__file__).resolve().parents[2]
+LOCAL = ROOT / "vps" / "config.local.jsonc"
+EXAMPLE = ROOT / "vps" / "config.example.jsonc"
 BUILD = ROOT / "build"
 TEMPLATES = {
     "vps/etc-asterisk/pjsip.conf.tmpl": "vps/etc-asterisk/pjsip.conf",
@@ -99,7 +99,7 @@ def site_json(config):
 
 def xcconfig(config):
     return "\n".join([
-        "// 由 tools/configure.py 生成，不要手改。",
+        "// 由 vps/scripts/configure.py 生成，不要手改。",
         "PRODUCT_BUNDLE_IDENTIFIER = %s" % config["ios"]["bundle_id"],
         "DEVELOPMENT_TEAM = %s" % config["ios"]["team_id"],
         "SIMVOICE_SERVER_HOST = %s" % config["api"]["host"],
@@ -179,7 +179,7 @@ def parse_lua(text):
 
 
 def render_lua(name, values):
-    lines = ["-- 由 tools/configure.py 从统一配置生成：%s。不要手改，也不要发布。" % name,
+    lines = ["-- 由 vps/scripts/configure.py 从统一配置生成：%s。不要手改，也不要发布。" % name,
              "local config = {}"]
     lines += ["config.%s = %s" % (key, lua_literal(values[key])) for key in sorted(values)]
     lines += ["return config", ""]
@@ -258,10 +258,10 @@ def speed_servers(config, language):
     if language == "swift":
         items = ",\n".join('    SpeedServer(name: "%s", host: "%s", isMain: %s)' % (n, h, "true" if m else "false")
                            for n, h, m in nodes)
-        return "// 由 tools/configure.py speed-servers 生成，不要手改。\nlet speedTestServers: [SpeedServer] = [\n%s,\n]\n" % items
+        return "// 由 vps/scripts/configure.py speed-servers 生成，不要手改。\nlet speedTestServers: [SpeedServer] = [\n%s,\n]\n" % items
     items = ",\n".join('            new SpeedServer("%s", "%s", %s)' % (n, h, "true" if m else "false") for n, h, m in nodes)
     server, url, ca = builtin_mirror(config)
-    return ("// 由 tools/configure.py speed-servers 生成，不要手改。\nnamespace SimVoiceBridge\n{\n    static class SpeedServers\n    {\n"
+    return ("// 由 vps/scripts/configure.py speed-servers 生成，不要手改。\nnamespace SimVoiceBridge\n{\n    static class SpeedServers\n    {\n"
             "        public static readonly SpeedServer[] All = {\n%s\n        };\n    }\n"
             "    // 辅助工具第一次登录时主站就连不上（夜里国际线路断）：用这个中转地址登录和下载，只认这张根证书。\n"
             "    // 只在登录的服务器是 Server 时用；没配中转就是空串。\n"

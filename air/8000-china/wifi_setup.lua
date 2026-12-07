@@ -66,37 +66,44 @@ local function html_escape(text)
     return (tostring(text or ""):gsub("[&<>\"']", {["&"]="&amp;", ["<"]="&lt;", [">"]="&gt;", ["\""]="&quot;", ["'"]="&#39;"}))
 end
 
-local PAGE = [[<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>SimVoice 配网</title>
+-- 配网页默认英文（通用出厂包给海外用户）；手机系统是中文时页面脚本换成中文。
+local PAGE = [[<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>SimVoice Wi-Fi</title>
 <style>body{font-family:-apple-system,sans-serif;margin:0;padding:16px;background:#f5f5f7;color:#111}
 .c{max-width:420px;margin:auto;background:#fff;border-radius:14px;padding:18px}
 h1{font-size:20px;margin:0 0 6px}p{color:#555;font-size:14px}label{display:block;margin:14px 0 6px;font-size:14px}
 input,select{width:100%;box-sizing:border-box;padding:11px;font-size:16px;border:1px solid #ccc;border-radius:9px}
 button{margin-top:18px;width:100%;padding:13px;font-size:17px;border:0;border-radius:10px;background:#1f6feb;color:#fff}
 .m{margin-top:14px;font-size:14px}.k{color:#888;font-size:13px}</style></head><body><div class="c">
-<h1>给网关配置 Wi‑Fi</h1><p>只支持 2.4 GHz。保存后网关会先试连，成功才生效；失败会提示，原来的设置不受影响。</p>
-<label>Wi‑Fi 名称</label><select id="l" onchange="if(this.value)s.value=this.value"><option value="">附近的 Wi‑Fi…</option></select>
-<input id="s" maxlength="32" placeholder="也可以直接输入名称">
-<label>密码（开放网络留空）</label><input id="p" type="password" maxlength="63">
-<button onclick="go()">保存并连接</button><div class="m" id="m"></div>
-<p class="k">IMEI：__IMEI__<br>认领码：__CLAIM__</p></div><script>
+<h1 data-t="h">Set up Wi-Fi for the gateway</h1><p data-t="i">2.4 GHz only. The gateway tests the network before saving; if it fails, your current settings stay unchanged.</p>
+<label data-t="n">Wi-Fi name</label><select id="l" onchange="if(this.value)s.value=this.value"><option value="" data-t="o">Nearby Wi-Fi...</option></select>
+<input id="s" maxlength="32">
+<label data-t="w">Password (leave empty for open networks)</label><input id="p" type="password" maxlength="63">
+<button onclick="go()" data-t="b">Save and connect</button><div class="m" id="m"></div>
+<p class="k">IMEI: __IMEI__<br><span data-t="c">Claim code</span>: __CLAIM__</p></div><script>
 function $(i){return document.getElementById(i)}
+var T={h:'Set up Wi-Fi for the gateway',i:'2.4 GHz only. The gateway tests the network before saving; if it fails, your current settings stay unchanged.',n:'Wi-Fi name',o:'Nearby Wi-Fi...',w:'Password (leave empty for open networks)',b:'Save and connect',c:'Claim code',ph:'Or type the name',
+e1:'Please enter the Wi-Fi name',e2:'Password must be at least 8 characters',t:'Connecting, about 1 minute. Your phone may briefly drop this hotspot...',bz:'The gateway is on a call or sending SMS. Please save again later.',ok:'Connected. The gateway is restarting into normal mode. You can leave this hotspot now.',f:'Could not connect: check the name and password, and make sure it is 2.4 GHz.'};
+if(/^zh/i.test(navigator.language||'')){T={h:'给网关配置 Wi‑Fi',i:'只支持 2.4 GHz。保存后网关会先试连，成功才生效；失败会提示，原来的设置不受影响。',n:'Wi‑Fi 名称',o:'附近的 Wi‑Fi…',w:'密码（开放网络留空）',b:'保存并连接',c:'认领码',ph:'也可以直接输入名称',
+e1:'请填写 Wi‑Fi 名称',e2:'密码至少 8 位',t:'正在连接，约需 1 分钟。手机可能会短暂断开热点，请稍候…',bz:'网关正在通话或发短信，请稍后再保存。',ok:'连接成功，网关正在重启进入正常工作。可以断开这个热点了。',f:'连不上：请检查名称和密码，或确认是 2.4 GHz。'};
+document.documentElement.lang='zh-CN';document.title='SimVoice 配网'}
+document.querySelectorAll('[data-t]').forEach(function(e){e.textContent=T[e.getAttribute('data-t')]});$('s').placeholder=T.ph;
 fetch('/scan').then(r=>r.json()).then(d=>{(d.list||[]).forEach(n=>{var o=document.createElement('option');o.value=n;o.textContent=n;$('l').appendChild(o)})}).catch(()=>{});
-function go(){var s=$('s').value,p=$('p').value;if(!s){$('m').textContent='请填写 Wi‑Fi 名称';return}
-if(p&&(p.length<8)){$('m').textContent='密码至少 8 位';return}
-$('m').textContent='正在连接，约需 1 分钟。手机可能会短暂断开热点，请稍候…';
-fetch('/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssid:s,pwd:p})}).then(r=>r.json()).then(d=>{if(d.state=='busy'){$('m').textContent='网关正在通话或发短信，请稍后再保存。'}else poll()}).catch(()=>poll())}
+function go(){var s=$('s').value,p=$('p').value;if(!s){$('m').textContent=T.e1;return}
+if(p&&(p.length<8)){$('m').textContent=T.e2;return}
+$('m').textContent=T.t;
+fetch('/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssid:s,pwd:p})}).then(r=>r.json()).then(d=>{if(d.state=='busy'){$('m').textContent=T.bz}else poll()}).catch(()=>poll())}
 function poll(){setTimeout(()=>fetch('/status').then(r=>r.json()).then(d=>{
-if(d.state=='ok'||d.state=='unbound'){$('m').textContent='连接成功，网关正在重启进入正常工作。可以断开这个热点了。'}
-else if(d.state=='failed'){$('m').textContent='连不上：请检查名称和密码，或确认是 2.4 GHz。'}
-else if(d.state=='busy'){$('m').textContent='网关正在通话或发短信，请稍后再保存。'}
+if(d.state=='ok'||d.state=='unbound'){$('m').textContent=T.ok}
+else if(d.state=='failed'){$('m').textContent=T.f}
+else if(d.state=='busy'){$('m').textContent=T.bz}
 else poll()}).catch(()=>poll()),3000)}
 </script></body></html>]]
 
 local function page()
     local claim = fskv.get("claim_code")
     local text = PAGE:gsub("__IMEI__", html_escape(imei()))
-    text = text:gsub("__CLAIM__", html_escape(type(claim) == "string" and claim or "联网后在 App 里查看"))
+    text = text:gsub("__CLAIM__", html_escape(type(claim) == "string" and claim or "shown in the app after connecting"))
     return text
 end
 

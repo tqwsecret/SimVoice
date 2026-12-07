@@ -1,6 +1,6 @@
 -- Air8000W 2.1.0 网络管理器的主机侧模拟测试（不需要板子）：
 -- 选线、防抖、卡策略、守卫放行/拦截、App 命令（apply 成功 / 回退、precheck、scan）、USB 串口分流、断电恢复。
--- 运行：XD_BOARD=8000|780|780only lua tools/tests/test_net_manager.lua（在项目根目录）
+-- 运行：XD_BOARD=8000|780|780only lua vps/scripts/lua_tests/test_net_manager.lua（在项目根目录）
 package.path = 'air/8000-china/?.lua;' .. package.path
 
 -- ---------------------------------------------------------------- 模拟的 LuatOS

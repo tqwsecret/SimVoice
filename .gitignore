@@ -1,7 +1,9 @@
 # 真实配置和生成文件
-config/config.local.jsonc
-config/config.local.*.bak
-config/*.local.*
+vps/config.local.jsonc
+vps/config.local.*.bak
+vps/*.local.*
+# 服务器上自动更新的运行副本（git 形态节点）
+tools/*.sh
 app/ios/Config.generated.xcconfig
 build/
 air/*/config.lua
@@ -14,6 +16,7 @@ tools/bridge/src/packaging/macos/dist/
 
 # 私有资料和本机文件
 doc/private/
+doc/私密.md
 private/
 Backups/
 .screenshots/
@@ -33,9 +36,8 @@ xcuserdata/
 
 # 不随源码分发的第三方/二进制文件
 air/*.soc
-tools/Luatools.app/
-tools/firmware-dtmf-patch/
-vps/answering/*.wav
+air/Luatools.app/
+vps/etc-asterisk/*.wav
 *.exe
 *.dmg
 *.spk

@@ -2,8 +2,8 @@
 # 给一台已在运行 SimVoice 的机器装上「开机自动更新 + 定时自动更新 + 自动重启」（幂等）。
 #
 # 用法：
-#   sudo bash tools/install_update_timer.sh          # 默认每 10 分钟
-#   sudo bash tools/install_update_timer.sh 30m      # 每 30 分钟（也可 2h / 6h / daily）
+#   sudo bash vps/scripts/install_update_timer.sh          # 默认每 10 分钟
+#   sudo bash vps/scripts/install_update_timer.sh 30m      # 每 30 分钟（也可 2h / 6h / daily）
 #
 # 装完之后这台机器就交给主控了：
 #   - 开机：simvoice-boot-update 先同步代码，再启动服务（新代码直接生效）

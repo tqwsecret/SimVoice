@@ -1,12 +1,12 @@
 #!/usr/bin/python3
 """节点自助注册：主控侧唯一入口，只监听 127.0.0.1:8789，由 nginx 在 /v1/node/enroll 转发。
 
-节点脚本（tools/node_install.sh）生成自己的 SSH 公钥后 POST 到这里，
+节点脚本（vps/scripts/node_install.sh）生成自己的 SSH 公钥后 POST 到这里，
 校验一次性 token 通过，就把公钥以受限方式追加进 xdnode 的 authorized_keys：
 
     restrict,command="/opt/simvoice/node_ingest.py" ssh-ed25519 AAAA... <名称>
 
-token 由 tools/enroll_node.sh 在主控上生成，1 小时过期、用一次即删。
+token 由 vps/scripts/enroll_node.sh 在主控上生成，1 小时过期、用一次即删。
 这里不返回任何凭据，只返回 ok 和节点名。
 
 2026-12-02 起注册时一并把 App / 网页到节点的 WSS 通道配好（以前要手工做，us3 就漏了）：

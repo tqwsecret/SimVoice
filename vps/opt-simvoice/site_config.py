@@ -1,6 +1,6 @@
 """站点配置：域名、节点、邮箱等都从 site_config.json 读取。
 
-文件由 tools/configure.py render 生成，部署到本模块同一目录。
+文件由 vps/scripts/configure.py render 生成，部署到本模块同一目录。
 没有文件时用 example.test 默认值，只供测试；服务启动会调用 require_configured 拦下。
 """
 import json
@@ -30,7 +30,7 @@ if CONFIGURED:
     if "api_host" not in _loaded:
         SITE["api_host"] = SITE["web_servers"][0]["host"]
 
-# 自助注册的节点（tools/node_install.sh --enroll → node_enroll.py 登记）：合并进线路和网页/App 的 WSS 列表，
+# 自助注册的节点（vps/scripts/node_install.sh --enroll → node_enroll.py 登记）：合并进线路和网页/App 的 WSS 列表，
 # 不用再手工改 config.local.jsonc。手写配置里已有的同名线路 / 同一 ws_path 以手写为准。
 NODES_PATH = Path(os.environ.get("SIMVOICE_NODES") or "/var/lib/simvoice/nodes.json")
 
@@ -63,4 +63,4 @@ if CONFIGURED:
 
 def require_configured():
     if not CONFIGURED:
-        raise SystemExit("缺少站点配置 %s，请先运行 tools/configure.py render 并部署" % PATH)
+        raise SystemExit("缺少站点配置 %s，请先运行 vps/scripts/configure.py render 并部署" % PATH)

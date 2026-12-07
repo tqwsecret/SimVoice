@@ -2,13 +2,13 @@
 """给一块板打脚本升级包，并发布到主控。App 里的「更新脚本」下载的就是它。
 
 用法（板子 = 烧在它上面的那个文件夹）：
-    python3 tools/release_fota.py china                 # 国内 780（air/780-china）：只打包，确认能打出来
-    python3 tools/release_fota.py china --publish       # 打包并发布到主控
-    python3 tools/release_fota.py canada --publish      # 加拿大 780 普通版（air/780-canada）
-    python3 tools/release_fota.py canada-usb --publish  # 加拿大 780 只走电脑版（air/780-canada-usb-only）
-    python3 tools/release_fota.py air8000 --publish     # 所有 Air8000W 共用（通用身份，新板子不用登记 IMEI 也能升级）
-    python3 tools/release_fota.py air8000 --publish --imei 86xxxxxxxxxxxxx   # 只发给这一台
-    python3 tools/release_fota.py china --soc           # 另生成完整烧录包到 build/flash/（含凭据，不要外传）
+    python3 vps/scripts/release_fota.py china                 # 国内 780（air/780-china）：只打包，确认能打出来
+    python3 vps/scripts/release_fota.py china --publish       # 打包并发布到主控
+    python3 vps/scripts/release_fota.py canada --publish      # 加拿大 780 普通版（air/780-canada）
+    python3 vps/scripts/release_fota.py canada-usb --publish  # 加拿大 780 只走电脑版（air/780-canada-usb-only）
+    python3 vps/scripts/release_fota.py air8000 --publish     # 所有 Air8000W 共用（通用身份，新板子不用登记 IMEI 也能升级）
+    python3 vps/scripts/release_fota.py air8000 --publish --imei 86xxxxxxxxxxxxx   # 只发给这一台
+    python3 vps/scripts/release_fota.py china --soc           # 另生成完整烧录包到 build/flash/（含凭据，不要外传）
     加 --local-config：直接用文件夹里的 config.lua（8000 烧录时预置过 Wi‑Fi 时要加，否则升级后 Wi‑Fi 会被冲掉）
 
 Air8000W 用通用身份（共享设备密钥，SIP 凭据认领后存在设备里），升级包的 config.lua 与烧录用的是同一份，
@@ -27,9 +27,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 CLI = "/Applications/Luatools.app/Contents/Resources/luatos-cli"
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "vps" / "scripts"))
 import configure  # noqa: E402
 
 import make_generic_flash  # noqa: E402

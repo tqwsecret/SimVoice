@@ -1,5 +1,5 @@
 -- api_route（直连主控不通自动走国内中转）的主机侧测试，不需要板子。
--- 运行：lua tools/tests/test_api_route.lua（在项目根目录）
+-- 运行：lua vps/scripts/lua_tests/test_api_route.lua（在项目根目录）
 package.path = 'air/8000-china/?.lua;' .. package.path
 
 local clock = 0

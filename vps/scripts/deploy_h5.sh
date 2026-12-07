@@ -2,9 +2,9 @@
 # 部署网页版到主控：先备份线上文件，再上传，最后核对线上和本地是否一致。
 # 只动网页目录里的 app.js、app.css、index.html，不重启任何服务。
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
-conf() { python3 tools/configure.py get "$1"; }
+conf() { python3 vps/scripts/configure.py get "$1"; }
 HOST="$(conf api.admin_ssh)"
 SITE="https://$(conf api.host)"
 WEB="$(conf api.web_root)"
