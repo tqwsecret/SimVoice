@@ -100,6 +100,7 @@ def flash_soc(board, work):
     plan = json.loads(run(CLI, "--format", "json", "soc", "flash-plan", str(out)))
     if plan.get("status") != "ok" or not plan["data"].get("contains_script"):
         raise SystemExit("完整烧录包校验不过（flash-plan 没看到脚本）")
+    make_generic_flash.add_script_file(out, work / "script.bin")
     return out
 
 

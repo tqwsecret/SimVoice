@@ -29,6 +29,28 @@ def run(*command):
     return subprocess.run(command, check=True, capture_output=True, text=True).stdout
 
 
+def add_script_file(soc, script_bin):
+    """把 script.bin 作为单独文件放进 .soc（7z 包）。
+
+    Luatools「使用量产文件刷机」只按 info.json 的 script.file 找包里的 script.bin 来烧脚本区；
+    soc combine 注入到 luatos.binpkg 的那段（flex_combine）它不烧（2026-12-07 真板实测：
+    只烧了 bootloader / ap / cp 三段，板子还跑旧脚本）。两样都留：flash-plan 认 binpkg，Luatools 认 script.bin。
+    """
+    seven = shutil.which("7zz") or shutil.which("7z")
+    if not seven:
+        raise SystemExit("找不到 7-Zip（brew install sevenzip）：烧录包里必须单独放 script.bin，否则 Luatools 不烧脚本")
+    folder = Path(tempfile.mkdtemp(prefix="simvoice-script-"))
+    try:
+        shutil.copy(script_bin, folder / "script.bin")
+        subprocess.run([seven, "a", "-t7z", str(Path(soc).resolve()), "script.bin"], cwd=folder,
+                       check=True, capture_output=True, text=True)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    listing = run(CLI, "soc", "files", str(soc))
+    if "script.bin" not in listing.split():
+        raise SystemExit("烧录包里没有 script.bin，Luatools 会漏烧脚本")
+
+
 # Air8000W（只走 Wi‑Fi）：接口地址和共享设备密钥沿用大陆板的统一配置，其余按新板单独定。
 # 只带这套脚本实际用到的配置项，不把旧板的通知渠道密钥（SMTP/Telegram 等）带进新包。
 AIR8000W = {
@@ -147,6 +169,7 @@ def main():
         plan = json.loads(run(CLI, "--format", "json", "soc", "flash-plan", str(work / "generic.soc")))
         if plan.get("status") != "ok" or not plan["data"].get("contains_script"):
             raise SystemExit("生成的烧录包校验不过（flash-plan 没看到脚本）")
+        add_script_file(work / "generic.soc", work / "script.bin")
         # Air8000W 的出厂包放在 air/ 下（用户要求，和底层固件放一起）；其它的放 build/flash/。
         if args.board == "air8000w" and not args.wifi_ssid:
             output = ROOT / "air" / "Air8000W-出厂烧录.soc"
