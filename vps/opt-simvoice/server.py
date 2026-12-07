@@ -626,6 +626,19 @@ def select_voice_route(db, device, route, relay=None):
     return relay != current_relay
 
 
+def apply_relay_default(db, device, data):
+    """家用烧录包（预置了家里 Wi‑Fi，人在国内）的板子心跳带 relay_default=1：
+    「经中转」开关从没设过（NULL）、已认领、机主有中转机时，自动勾上，节点不变。
+    用户之后在 App 里关掉就存成 0，不会再被勾回来；机主还没有中转机时先不动，等有了再勾。
+    返回 True = 这次勾上了（调用方要马上同步节点策略）。"""
+    if data.get("relay_default") != 1:
+        return False
+    row = db.execute("SELECT sip_server,voice_relay,owner_id,claimed FROM device WHERE id=?", (device,)).fetchone()
+    if not row or row["voice_relay"] is not None or not row["claimed"] or relay_of(row["owner_id"]) is None:
+        return False
+    return select_voice_route(db, device, voice_route_of(row["sip_server"]), True)
+
+
 def report_route_failure(db, path, device, failed):
     """切回后推一条提醒；提醒失败不能影响网关心跳。"""
     if not failed:
@@ -4728,6 +4741,10 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                 claim_row = db.execute("SELECT claimed, claim_code, claim_code_at FROM device WHERE id=?",
                                        (device,)).fetchone()
                 claim_code_out = None
+                # 家用烧录包：第一次上线自动勾「经阿里云中转」（这一轮回复就带中转地址）。
+                if apply_relay_default(db, device, data):
+                    db.commit()
+                    write_policy(path, voice_root, owner_id)
                 sip_server_row = db.execute("SELECT sip_server,voice_relay,owner_id FROM device WHERE id=?", (device,)).fetchone()
                 if claim_row and (claim_row["claimed"] in (0, None)):
                     want = data.get("claim_code_hash")

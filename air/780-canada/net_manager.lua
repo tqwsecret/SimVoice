@@ -304,7 +304,9 @@ function M.report_fields()
     local p = policy.get()   -- 上报已提交的策略（事务里的临时策略不算）
     local links = {}
     for _, net in ipairs({"wifi", "usb", "cellular"}) do links[net] = link_state(net, current_policy()) end
+    -- relay_default：家用烧录包（config.VOICE_RELAY_DEFAULT）请主控第一次上线时自动勾「经中转」；普通包不带。
     return {network_api = 1, quiet_fly = quiet_fly and 1 or 0, iccid_ref = policy.ref(), iccid_tail = policy.tail(),
+            relay_default = (config.VOICE_RELAY_DEFAULT == true) and 1 or nil,
             net_state = {active = active, mode = p.mode, cell = p.cell, cell_source = policy.source(),
                          rev = p.rev, links = links}}
 end

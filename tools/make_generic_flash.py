@@ -69,6 +69,7 @@ def write_air8000w_config(path, config, wifi_ssid=""):
         import os
         values["WIFI_SSID"] = wifi_ssid
         values["WIFI_PASSWORD"] = os.environ.get("XD_WIFI_PASSWORD", "")
+        values["VOICE_RELAY_DEFAULT"] = True   # 家用包：主控第一次见到它就自动勾「经阿里云中转」
     token = values.get("APP_DEVICE_TOKEN")
     if not isinstance(token, str) or len(token) < 32:
         raise SystemExit("统一配置里缺少设备共享密钥，先运行 import-boards / import-server")
@@ -102,6 +103,7 @@ def main():
                 raise SystemExit("Wi‑Fi 名称要 1–32 字节，密码要空或 8–63 位")
             values["WIFI_SSID"] = args.wifi_ssid
             values["WIFI_PASSWORD"] = password
+            values["VOICE_RELAY_DEFAULT"] = True   # 家用包：主控第一次见到它就自动勾「经阿里云中转」
             board["model"] = "%s-%s" % (AIR8000W["model"], "".join(c for c in args.wifi_ssid if c.isalnum()) or "wifi")
     else:
         board = dict(config["boards"][args.board])

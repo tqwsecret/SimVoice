@@ -220,6 +220,33 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual((row["sip_server"], row["voice_relay"]), ("node2.example.test", 0))
         db.close()
 
+    def test_relay_default_from_home_firmware(self):
+        """家用烧录包心跳带 relay_default=1：没中转机时不动；有了就自动勾上（节点不变、当轮回复就给中转地址）；
+        用户关掉后不再勾回；不带这个字段的板子不受影响。"""
+        relay_ip = "203.0.113.50"
+        db = sqlite3.connect(self.path)
+        db.execute("UPDATE device SET sip_endpoint='1101' WHERE id=1")
+        db.commit(); db.close()
+        relay = lambda: sqlite3.connect(self.path).execute("SELECT voice_relay FROM device WHERE id=1").fetchone()[0]
+        poll = lambda extra: self.call("device/poll", dict({"ready": True}, **extra), token=self.legacy_token)[1]
+        poll({"relay_default": 1})
+        self.assertIsNone(relay())                         # 还没有中转机：不动，也不记成「关」
+        self.assertEqual(self.relay_map(relay_ip, self.app_token)[0], 200)
+        self.call("devices/1/route", {"route": "us2"})
+        db = sqlite3.connect(self.path)
+        db.execute("UPDATE device SET voice_relay=NULL WHERE id=1")   # 只换过节点，没碰过中转开关
+        db.commit(); db.close()
+        poll({})
+        self.assertIsNone(relay())                         # 普通板子不带字段：不动
+        body = poll({"relay_default": 1})
+        self.assertEqual((relay(), body["sip_server"]), (1, relay_ip))
+        self.assertEqual(server._policy_data(self.db_row(), 1)["relay_endpoints"], {"1101": relay_ip})
+        self.assertEqual(sqlite3.connect(self.path).execute("SELECT sip_server FROM device WHERE id=1").fetchone()[0],
+                         "node2.example.test")             # 节点不变
+        self.call("devices/1/route", {"route": "us2", "relay": False})
+        poll({"relay_default": 1})
+        self.assertEqual(relay(), 0)                       # 用户关掉的不再勾回
+
     def test_first_version_cn_route_migrates(self):
         """老配置：site_config 写死的中转机迁成管理员的中转机；第一版的 cn 线路（sip_server=中转 IP）改成「香港 + 勾中转」。"""
         from unittest import mock

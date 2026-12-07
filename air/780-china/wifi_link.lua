@@ -202,6 +202,16 @@ local function loop()
                 last_state = "connecting"
                 if connect_once(ssid, pwd, CONNECT_WAIT_MS, "loop") and not trial then
                     set_ready(true)
+                    -- 烧录预置的 Wi‑Fi 连上了就存进 wifi_good：以后 config.lua 被远程升级包换掉
+                    -- （升级包是通用配置，不带家里 Wi‑Fi），板子照样连它，不会掉回「没配置」。
+                    local good = fskv.get("wifi_good")
+                    if not (type(good) == "table" and valid(good.ssid, good.pwd or "")) then
+                        if fskv.set("wifi_good", {ssid = ssid, pwd = pwd}) then
+                            info("PRESET_SAVED", ssid)
+                        else
+                            warn("PRESET_SAVE_FAILED", ssid)
+                        end
+                    end
                 elseif not trial then
                     offline_since = offline_since or mcu.ticks()
                     fail_count = fail_count + 1

@@ -1,7 +1,8 @@
 #!/bin/bash
 # 往主控的「下载」目录放文件：辅助工具（XVoiceHelper）用账号登录后，在「脚本同步」页自动拉下来（断点续传）。
 #
-#   bash tools/downloads.sh push air/Air8000W-出厂烧录.soc            # 所有账号都能下载（放 all/）
+#   bash tools/downloads.sh push 通用脚本.zip                          # 所有账号都能下载（放 all/）
+#   bash tools/downloads.sh push air/Air8000W-出厂烧录.soc --user 管理员邮箱   # 含共享设备密钥的包：只放自己账号下
 #   bash tools/downloads.sh push air/8000-china --as A8000W           # 送一个文件夹（不送 config.lua），放 all/A8000W/
 #   bash tools/downloads.sh push some.soc --user me@example.com       # 只给这个账号（放 user-<id>/）
 #   bash tools/downloads.sh ls [--user 邮箱]                          # 看现在有哪些文件
@@ -22,7 +23,7 @@ scope_dir() {
   local email="$1"
   if [ -z "$email" ]; then echo all; return; fi
   local id
-  id="$(ssh -o BatchMode=yes "$HOST" "P=\$(grep -h '^SIMVOICE_APP_DB=' /etc/simvoice.env | cut -d= -f2); sqlite3 \"\$P\" \"SELECT id FROM user WHERE lower(email)=lower('$(printf '%s' "$email" | sed "s/'/''/g")')\"")"
+  id="$(ssh -o BatchMode=yes "$HOST" "P=\$(grep -h '^SIMVOICE_APP_DB=' /etc/simvoice.env | cut -d= -f2); sqlite3 \"\$P\" \"SELECT id FROM users WHERE lower(email)=lower('$(printf '%s' "$email" | sed "s/'/''/g")')\"")"
   [ -n "$id" ] || { echo "主控上没有这个账号：$email" >&2; exit 2; }
   echo "user-$id"
 }
