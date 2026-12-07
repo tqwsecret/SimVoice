@@ -189,7 +189,7 @@ enum L10n {
         "录音路径未准备好，请重新拨打": "Recording path not ready; please redial",
         "正在录音…": "Recording…",
         "通话记录保存失败": "Couldn't save call history",
-        "取消静音": "Unmute", "经中转": "Via relay", "通话先到中转机再转给所选节点，国内网络更稳": "Calls go through the relay to the chosen node; steadier on China networks", "中转机暂时停了，已直连所选节点，恢复后自动切回": "Relay is down; connected directly to the node. Will switch back automatically", "静音": "Mute", "听筒": "Earpiece", "扬声器": "Speaker", "蓝牙": "Bluetooth",
+        "取消静音": "Unmute", "经中转": "Via relay", "通话先到中转机再转给所选节点，国内网络更稳": "Calls go through the relay to the chosen node; steadier on China networks", "中转机暂时停了，已直连所选节点，恢复后自动切回": "Relay is down; connected directly to the node. Will switch back automatically", "直连连不上，已自动经中转；一小时后再试直连": "Direct connection failed, so calls go through the relay for now; direct is retried in an hour", "静音": "Mute", "听筒": "Earpiece", "扬声器": "Speaker", "蓝牙": "Bluetooth",
         "停止录音": "Stop recording", "录音": "Record",
         "拒接": "Decline", "挂断": "Hang up", "接听": "Accept",
         // 照 iOS 原生：键盘默认收起，用这个按钮切换。
@@ -784,6 +784,8 @@ struct DeviceInfo: Decodable, Identifiable, Hashable {
     let relay_available: Bool?
     let relay_name: String?
     let relay_down: Bool?
+    // / `relay_fallback` = 没勾中转，但直连连不上，主控临时让它经中转（一小时后再试直连）。
+    let relay_fallback: Bool?
     // / 网关脚本版本；老服务端或没上报时为 nil。
     let version: String?
     // / 硬件型号：`model_name` 由服务器给出（如「合宙 Air780EHV」），新品牌不用更新 App。
@@ -2322,6 +2324,10 @@ struct Preferences: Codable {
     @Published var authNotice = ""
     static let heartbeatGrace: TimeInterval = 5
     private var lastReachableAt: Date?
+    /// 这一串连续失败从什么时候开始；成功一次就清掉。
+    /// 断线只看「连续失败了多久」，不看「上次成功是多久以前」：App 从后台回来时上次成功可能是几小时前，
+    /// 网络还没恢复的第一个请求失败了也不能立刻显示「没连上 / 不在线」（以前每次打开都会先闪一下）。
+    private var failingSince: Date?
     @Published private(set) var linkDown = false
 
     init() {
@@ -3690,7 +3696,7 @@ struct Preferences: Codable {
             }
             if notifyChanged { notifiedMessages = Array(notified); notifiedCalls = Array(callNotified.suffix(300)); persistNotify() }
             connected = true; deviceOnline=status.device_connected; smsEnabled=status.sms_enabled
-            lastReachableAt = Date(); linkDown = false
+            lastReachableAt = Date(); linkDown = false; failingSince = nil
             // 真实连上了：把启动时的「尚未连接服务端」清掉，不要留在界面上。
             if notice == L("尚未连接服务端") { notice = "" }
             // 跟着网关心跳一起更新；根视图会把值同步给通话模块（拨号要按它补国家码）。
@@ -3707,7 +3713,9 @@ struct Preferences: Codable {
             }
         } catch {
             // 单次失败 / 切页先不打扰：容忍窗口内界面保持原样，连续 5 秒连不上才算断连。
-            if let last = lastReachableAt, Date().timeIntervalSince(last) < Self.heartbeatGrace { return }
+            let since = failingSince ?? Date()
+            failingSince = since
+            if Date().timeIntervalSince(since) < Self.heartbeatGrace { return }
             connected = false; linkDown = true
             if Date() >= actionNoticeUntil { notice = L("连接失败，请检查服务地址和访问密钥") }
         }
@@ -5171,14 +5179,17 @@ struct SettingsView: View {
                     // 「修改密码」和「退出登录」并排放在同一行，别各占一整行。
                     HStack(spacing: 12) {
                         if !store.email.isEmpty {
+                            // 列表同一行里放两个按钮必须用 borderless，否则整行是一个点击区，
+                            // 点哪里都会两个动作一起触发（以前「退出登录」点了没反应就是这个原因）。
                             Button(lang.t("修改密码")) { showChangePassword = true }
+                                .buttonStyle(.borderless)
                                 .disabled(store.busy)
                             Spacer(minLength: 0)
                         }
                         Button(lang.t("退出登录"), role: .destructive) {
                             // 两个按钮并排时手指容易点到「退出登录」：先确认一次再退。
                             showLogoutConfirm = true
-                        }.disabled(store.busy)
+                        }.buttonStyle(.borderless).disabled(store.busy)
                     }
                     .confirmationDialog(lang.t("确定退出登录？"), isPresented: $showLogoutConfirm,
                                         titleVisibility: .visible) {
@@ -5286,9 +5297,10 @@ struct SettingsView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(lang.t("经中转") + ((device.relay_name ?? "").isEmpty ? "" : "（\(device.relay_name!)）"))
                                     Text(lang.t(device.relay_down == true ? "中转机暂时停了，已直连所选节点，恢复后自动切回"
-                                                                         : "通话先到中转机再转给所选节点，国内网络更稳"))
+                                                : device.relay_fallback == true && device.relay != true ? "直连连不上，已自动经中转；一小时后再试直连"
+                                                : "通话先到中转机再转给所选节点，国内网络更稳"))
                                         .font(.caption)
-                                        .foregroundStyle(device.relay_down == true ? Color.orange : Color.secondary)
+                                        .foregroundStyle(device.relay_down == true || device.relay_fallback == true ? Color.orange : Color.secondary)
                                 }
                             }
                             .disabled(!store.connected || store.busy || voice.hasCall)

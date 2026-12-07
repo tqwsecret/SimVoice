@@ -240,6 +240,9 @@ struct VoiceHistory: Codable, Identifiable {
     @Published private(set) var operationPending = false
     @Published private(set) var muted = false
     @Published private(set) var speaker = false
+    /// 用户想不想开外放（拨号还没接通时就能点）。系统激活音频、接通时都按它重新设置，
+    /// 不再在接通那一刻强制切回听筒（以前拨号时开了外放，一接通就被关掉）。
+    private var wantSpeaker = false
     @Published private(set) var history: [VoiceHistory] = []
     @Published var notice = ""
     @Published var digits = ""
@@ -286,7 +289,12 @@ struct VoiceHistory: Codable, Identifiable {
 
     init() {
         routeObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.syncAudioRoute() }
+            Task { @MainActor in
+                guard let self else { return }
+                self.syncAudioRoute()
+                // 接通后输出被系统通话页 / 蓝牙改了：以实际为准，之后重新激活音频也不再强行切回。
+                if self.hasCall && self.answered { self.wantSpeaker = self.speaker }
+            }
         }
         let kit = CallKitManager.shared
         kit.onStart = { [weak self] _ in Task { @MainActor in await self?.dialAfterCallKitApproval() } }
@@ -294,7 +302,10 @@ struct VoiceHistory: Codable, Identifiable {
         kit.onEnd = { [weak self] in Task { @MainActor in self?.hangup() } }
         kit.onMute = { [weak self] value in Task { @MainActor in self?.applyMuted(value) } }
         // 音频会话激活必须在回调里同步交给 WebRTC（不能异步切线程，否则系统可能已经收回）。
-        kit.onAudio = { active, session in CallMedia.audioSession(activated: active, session) }
+        kit.onAudio = { [weak self] active, session in
+            CallMedia.audioSession(activated: active, session)
+            if active { Task { @MainActor in self?.reapplySpeakerChoice() } }
+        }
         kit.onEnabled = { [weak self] active in Task { @MainActor in self?.callKitAudio = active } }
         // 系统通话页上的数字键盘：把按键转发给 SIP（否则按了没反应）。
         kit.onDtmf = { [weak self] digits in Task { @MainActor in
@@ -506,7 +517,7 @@ struct VoiceHistory: Codable, Identifiable {
         registered = false; configured = false; sipAccount = ""
         hasCall = false; incoming = false; answered = false; operationPending = false
         callText = ""; remoteNumber = ""; callStartedAt = nil; record = nil
-        muted = false; speaker = false
+        muted = false; speaker = false; wantSpeaker = false
         registrationText = "通话未连接"
         CallKitManager.shared.reportEnded()
         // 通话凭据只随账号存在：退出/换号就等于作废。
@@ -731,7 +742,7 @@ struct VoiceHistory: Codable, Identifiable {
         remoteNumber = displayNumber
         record = VoiceHistory(id: UUID(), number: historyNumber, incoming: incoming, started: Date(),
                               result: "未接通", device: device)
-        muted = false; speaker = false; answered = false
+        muted = false; speaker = false; wantSpeaker = false; answered = false
         notice = ""; callStartedAt = nil
         value.onEvent = { [weak self, weak value] event in
             guard let self, let value, self.call === value else { return }
@@ -775,7 +786,7 @@ struct VoiceHistory: Codable, Identifiable {
             record?.connected = Date()
             let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
             if !outputs.contains(where: { $0.portType == .bluetoothHFP || $0.portType == .headphones }) {
-                selectOutput(speaker: false)
+                selectOutput(speaker: wantSpeaker)
             }
         }
         if callStartedAt == nil { callStartedAt = record?.connected ?? Date() }
@@ -806,7 +817,7 @@ struct VoiceHistory: Codable, Identifiable {
         if !callKitAudio { CallMedia.disableAudio() }
         CallKitManager.shared.reportEnded()
         call?.onEvent = nil
-        call = nil; record = nil; hasCall = false; incoming = false; answered = false; muted = false; speaker = false
+        call = nil; record = nil; hasCall = false; incoming = false; answered = false; muted = false; speaker = false; wantSpeaker = false
         pendingDial = nil; callText = ""
         // 顺手清掉推送那一路留下的状态（否则下一次来电会被误判成重复）。
         pushIncoming = nil; pushAnswered = false; pushTimeout?.cancel(); pushTimeout = nil
@@ -877,7 +888,18 @@ struct VoiceHistory: Codable, Identifiable {
     }
     func toggleMute() { applyMuted(!muted) }
     private func syncAudioRoute() {
-        speaker = AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker }
+        let onSpeaker = AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker }
+        if hasCall && !answered && wantSpeaker && !onSpeaker {
+            // 还在拨号、音频会话可能还没被系统激活：按钮先显示「已开」，激活 / 接通时再真正切过去。
+            speaker = true
+            return
+        }
+        speaker = onSpeaker
+    }
+    /// 系统激活通话音频后（CallKit didActivate 会把输出复位成听筒）按用户的选择重新设一次外放。
+    func reapplySpeakerChoice() {
+        guard hasCall, wantSpeaker else { syncAudioRoute(); return }
+        selectOutput(speaker: true)
     }
     /// 听筒 / 扬声器切换（经 RTCAudioSession 加锁，避免和 WebRTC 抢音频会话）。
     private func selectOutput(speaker useSpeaker: Bool) {
@@ -895,11 +917,15 @@ struct VoiceHistory: Codable, Identifiable {
                 }
             }
             syncAudioRoute()
-        } catch { flash("音频输出切换失败，请重试") }
+        } catch {
+            // 拨号还没接通时系统可能还没激活音频，切换失败很正常：记住选择，激活 / 接通时再设。
+            if answered { flash("音频输出切换失败，请重试") }
+        }
     }
     func toggleSpeaker() {
-        syncAudioRoute()
-        selectOutput(speaker: !speaker)
+        wantSpeaker = !speaker
+        speaker = wantSpeaker
+        selectOutput(speaker: wantSpeaker)
     }
     func useBluetooth() {
         guard hasCall, let device = AVAudioSession.sharedInstance().availableInputs?.first(where: {
