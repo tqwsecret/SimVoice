@@ -491,8 +491,17 @@ local function poll_once()
         if apply_sip_server(response.sip_server) then return false end
         return true
     end
-    if type(command.id)~="string" or type(command.number)~="string" or not command.number:match("^%+%d+$")
-        or #command.number<8 or #command.number>16 or type(command.body)~="string" or #command.body>1500 then
+    -- 号码：国际号码 +8～16 位；或服务号 / 短号 3～20 位纯数字（主控 2026-12-02 起把 95533、10010 原样下发，
+    -- 不再补成 +86…）。老版本只认 + 开头，短号任务被默默丢掉、也不回报，App 一直停在「发送中」。
+    local number = type(command.number)=="string" and command.number or ""
+    local number_ok = (number:match("^%+%d+$") and #number>=8 and #number<=16)
+        or (number:match("^%d+$") and #number>=3 and #number<=20)
+    if type(command.id)~="string" or not number_ok or type(command.body)~="string" or #command.body>1500 then
+        -- 发不了的任务也要回报失败，否则 App 那边一直转圈、最后只显示「未知」。
+        if type(command.id)=="string" and #command.id<=64 then
+            fault("BAD_COMMAND " .. tostring(#number))
+            if fskv.set(pending_key, {id=command.id, status="failed"}) then report_pending() end
+        end
         queue_wifi(response)
         return true
     end
