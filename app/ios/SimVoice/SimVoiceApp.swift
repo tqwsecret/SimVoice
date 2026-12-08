@@ -755,7 +755,7 @@ private struct TranscriptRow: Decodable {
     let transcript: String?
 }
 // 服务端设备注册表里的一台网关（GET /v1/devices）。**不含 token**（凭据只在下发时才出现）。
-struct DeviceInfo: Decodable, Identifiable, Hashable {
+struct DeviceInfo: Codable, Identifiable, Hashable {
     let id: Int
     let name: String
     let location: String?
@@ -838,7 +838,7 @@ struct DeviceInfo: Decodable, Identifiable, Hashable {
 private struct DevicesPage: Decodable { let items: [DeviceInfo] }
 
 /// 只走 WiFi 的板子报告的 4G 用量（字节）：本次开机和记录以来合计。设备自己数的，不是运营商账单。
-struct Egress: Decodable, Hashable {
+struct Egress: Codable, Hashable {
     let ip: String
     let asn: Int?
     let cc: String?
@@ -853,7 +853,7 @@ struct Egress: Decodable, Hashable {
         return parts.joined(separator: " · ")
     }
 }
-struct CellUsage: Decodable, Hashable {
+struct CellUsage: Codable, Hashable {
     let up: Int
     let down: Int
     let total_up: Int
@@ -862,7 +862,7 @@ struct CellUsage: Decodable, Hashable {
 }
 
 /// 板子上报的线路测速：连发 20 个 SIP 保活包，按回应算丢包和往返时间。score 0–100 由服务器算。
-struct RouteTest: Decodable, Hashable {
+struct RouteTest: Codable, Hashable {
     let route: String?
     let net: String?
     let sent: Int
@@ -2055,6 +2055,8 @@ private struct LocalCache: Codable {
     var calls: [CallRecord]? = nil
     var callCursor: Int? = nil
     var contacts: [ContactRecord]? = nil
+    /// 上次拿到的设备列表：冷启动先用它把顶部筛选显示出来，联网后再换成服务器的最新列表。
+    var devices: [DeviceInfo]? = nil
 }
 
 private final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
@@ -2371,7 +2373,7 @@ struct Preferences: Codable {
         contacts=cache.contacts ?? []
         let savedDevice = UserDefaults.standard.integer(forKey:"selectedDevice-" + account)
         activeDevice = savedDevice > 0 ? savedDevice : nil
-        devices = []
+        devices = cache.devices ?? []
         lastDevicesCheck = .distantPast
         draftID=cache.draftID; draftNumber=cache.draftNumber; draftBody=cache.draftBody
         // 恢复缓存后按当前内容重建指纹，保证同内容重试仍复用同一个 UUID。
@@ -2415,7 +2417,7 @@ struct Preferences: Codable {
     @discardableResult private func persist() -> Bool {
         do {
             try FileManager.default.createDirectory(at:cacheURL.deletingLastPathComponent(), withIntermediateDirectories:true)
-            let data = try JSONEncoder().encode(LocalCache(messages:messages, cursor:cursor, draftID:draftID, draftNumber:draftNumber, draftBody:draftBody, calls:calls, callCursor:callCursor, contacts:contacts))
+            let data = try JSONEncoder().encode(LocalCache(messages:messages, cursor:cursor, draftID:draftID, draftNumber:draftNumber, draftBody:draftBody, calls:calls, callCursor:callCursor, contacts:contacts, devices:devices))
             try data.write(to:cacheURL, options:[.atomic, .completeFileProtection])
             return true
         } catch { notice = L("本地保存失败，请勿关闭未确认的发送请求"); return false }
@@ -2498,7 +2500,7 @@ struct Preferences: Codable {
         if let page: DevicesPage = try? await request("devices") {
             // 设备 1 的占位行（主控每次启动补建，留给用共享密钥烧录的第一块板子接管；没有 IMEI、从没上线）不是真板子，不显示。
             let items = page.items.filter { !($0.id == 1 && ($0.imei ?? "").isEmpty && ($0.last_seen ?? 0) == 0) }
-            if devices != items { devices = items }
+            if devices != items { devices = items; persist() }
             for item in page.items { voiceRouteNames.merge(item.route_labels ?? [:]) { _, new in new } }   // 值没变不写，避免无谓重绘
             // 选中的设备若已不在列表里（被删 / 换了账号），退回默认设备，避免列表整页空白。
             // 选中的那台已经不在列表里（被删 / 换了账号）：退回「全部 SIM」，由 currentDeviceInfo 兜底解析。
@@ -4469,7 +4471,9 @@ struct ConversationView: View {
             let bubbleWidth = m.bubbleMaxWidth
             ScrollViewReader { proxy2 in
                 ScrollView {
-                    LazyVStack(spacing: m.widthClass == .wide ? 10 : 8) {
+                    // 用 VStack 而不是 LazyVStack：内容比屏幕短（例如只有一条短信）时，LazyVStack + 底部锚定
+                    // 在数据刷新重绘后会把唯一那条滚出可视区，整页变成空白。
+                    VStack(spacing: m.widthClass == .wide ? 10 : 8) {
                         ForEach(messages) { message in
                             selectableBubble(message, maxWidth: bubbleWidth).id(message.id)
                         }
