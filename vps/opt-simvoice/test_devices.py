@@ -151,6 +151,11 @@ class DeviceTests(unittest.TestCase):
             self.assertEqual(self.relay_map(relay_ip, "bad-token-xxxxxxxxxxxxxxxx")[0], 401)
             # 局域网地址不能当中转地址；手动填公网 IP 可以
             self.assertEqual(self.relay_map("10.0.0.5", self.app_token)[0], 400)
+            # 经 Cloudflare 橙云来的（来访 IP 是 Cloudflare 的）不登记，也不能手填成 Cloudflare 的地址
+            status, body = self.relay_map("104.22.49.42", self.app_token)
+            self.assertEqual(status, 400)
+            self.assertIn("Cloudflare", body["error"])
+            self.assertEqual(self.relay_map("10.0.0.5", self.app_token, "?ip=172.69.22.20")[0], 400)
             status, body = self.relay_map("10.0.0.5", self.app_token, "?ip=198.51.100.77&name=x")
             self.assertEqual((status, body["host"]), (200, "198.51.100.77"))
             status, body = self.relay_map(relay_ip, self.app_token, "?name=%E5%8C%97%E4%BA%AC&version=3.0.0")

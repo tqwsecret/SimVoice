@@ -33,11 +33,13 @@ type config struct {
 	SIPIdleSec  int    `json:"sip_idle_sec"` // 板子每 25 秒发一次保活，闲置超过这么久才回收
 	RTPIdleSec  int    `json:"rtp_idle_sec"`
 	MaxSessions int    `json:"max_sessions"` // 防滥用：同时转发的来访地址上限
+	TCPPort     int    `json:"tcp_port"`     // 板子控制通道（TCP 透传到主控 18443，见 tcpfwd.go）；0 = 不转
+	TCPTarget   string `json:"tcp_target"`   // 控制通道目标「域名:端口」；空 = master 的域名和端口
 }
 
 func defaults() config {
 	return config{Master: "https://user.simvoice.top:18443",
-		SIPPort: 5080, RTPStart: 10000, RTPEnd: 10039, SIPIdleSec: 600, RTPIdleSec: 120, MaxSessions: 2000}
+		SIPPort: 5080, RTPStart: 10000, RTPEnd: 10039, SIPIdleSec: 600, RTPIdleSec: 120, MaxSessions: 2000, TCPPort: 13801}
 }
 
 // ---------------------------------------------------------------- 域名解析（系统 DNS 不通时问公共 DNS）

@@ -185,8 +185,13 @@ func install() []string {
 	if err := writeTask(autostartOn()); err != nil {
 		notes = append(notes, "建开机任务失败："+err.Error())
 	}
-	if err := openFirewall(loadConfig(dir)); err != nil {
+	cfg := loadConfig(dir)
+	if err := openFirewall(cfg); err != nil {
 		notes = append(notes, "放行 Windows 防火墙失败："+err.Error())
+	}
+	// 板子控制通道：删掉以前手工配的 portproxy、放行 TCP（后台启动时也会再做一次）
+	if cfg.TCPPort > 0 {
+		notes = append(notes, prepareTCPPort(cfg.TCPPort)...)
 	}
 	// 刚升级时 status.json 还是旧进程几秒前写的，看着像「在运行」：升级后一律重新启动。
 	if _, running := readStatus(); upgraded || !running {
@@ -263,7 +268,7 @@ func boardLines(st status) string {
 
 func runGUI() {
 	var mw *walk.MainWindow
-	var stateLabel, masterLabel, connLabel, trafficLabel, noteLabel *walk.Label
+	var stateLabel, masterLabel, tcpLabel, connLabel, trafficLabel, noteLabel *walk.Label
 	var autoBox *walk.CheckBox
 	var startBtn, stopBtn *walk.PushButton
 	var boardView, logView *walk.TextEdit
@@ -312,6 +317,24 @@ func runGUI() {
 				masterLabel.SetText("○ 正在连接主控… " + st.MasterErr)
 				masterLabel.SetTextColor(walk.RGB(200, 40, 40))
 			}
+			switch {
+			case st.TCPPort <= 0:
+				tcpLabel.SetText("没开（relay.json 的 tcp_port 是 0）")
+				tcpLabel.SetTextColor(walk.RGB(0, 0, 0))
+			case st.TCPErr != "":
+				tcpLabel.SetText("○ " + st.TCPErr)
+				tcpLabel.SetTextColor(walk.RGB(200, 40, 40))
+			case !st.TCPReady:
+				tcpLabel.SetText(fmt.Sprintf("○ 正在打开 TCP %d…", st.TCPPort))
+				tcpLabel.SetTextColor(walk.RGB(200, 120, 0))
+			default:
+				ip := st.TCPIP
+				if ip == "" {
+					ip = "还没有板子连过"
+				}
+				tcpLabel.SetText(fmt.Sprintf("● TCP %d → %s（%s）· 当前 %d 条，累计 %d 条", st.TCPPort, st.TCPTarget, ip, st.TCPActive, st.TCPTotal))
+				tcpLabel.SetTextColor(walk.RGB(0, 140, 60))
+			}
 			connLabel.SetText(fmt.Sprintf("%d 个", st.Sessions))
 			trafficLabel.SetText(fmt.Sprintf("板子→节点 %d 包，节点→板子 %d 包", st.In1m, st.Out1m))
 			if len(st.FailPorts) > 0 {
@@ -323,6 +346,8 @@ func runGUI() {
 			stateLabel.SetTextColor(walk.RGB(200, 40, 40))
 			masterLabel.SetText("-")
 			masterLabel.SetTextColor(walk.RGB(0, 0, 0))
+			tcpLabel.SetText("-")
+			tcpLabel.SetTextColor(walk.RGB(0, 0, 0))
 			connLabel.SetText("-")
 			trafficLabel.SetText("-")
 			boards = "（转发已停止。主控 3 分钟内会让这些板子自动改回直连所选节点。）"
@@ -420,6 +445,7 @@ func runGUI() {
 				Children: []Widget{
 					Label{Text: "运行状态："}, Label{AssignTo: &stateLabel, Text: "…"},
 					Label{Text: "主控："}, Label{AssignTo: &masterLabel, Text: "-"},
+					Label{Text: "板子控制通道："}, Label{AssignTo: &tcpLabel, Text: "-"},
 					Label{Text: "当前连接："}, Label{AssignTo: &connLabel, Text: "-"},
 					Label{Text: "最近 1 分钟："}, Label{AssignTo: &trafficLabel, Text: "-"},
 				},
@@ -462,7 +488,7 @@ func runGUI() {
 				},
 			},
 			Label{AssignTo: &noteLabel, Text: note},
-			Label{Text: "关掉这个窗口不影响转发。阿里云安全组要放行入方向 UDP 5080 和 10000-10039。"},
+			Label{Text: "关掉这个窗口不影响转发。阿里云安全组要放行入方向 UDP 5080、10000-10039 和 TCP 13801。"},
 			Label{Text: "日志："},
 			TextEdit{AssignTo: &logView, ReadOnly: true, VScroll: true},
 		},

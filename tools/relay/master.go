@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -84,6 +85,7 @@ func masterClient(cfg config) (*http.Client, error) {
 				return nil
 			}},
 		TLSHandshakeTimeout: 10 * time.Second,
+		DisableKeepAlives:   true, // 每次重新解析、重新连（见 apiClient 的说明）
 		// 系统 DNS 偶尔不通：自己解析（带公共 DNS 兜底）。
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			h, port, err := net.SplitHostPort(addr)
@@ -159,6 +161,35 @@ func fetchMap(client *http.Client, a *account) (masterMap, error) {
 	return getMap(client, a.Server+"/v1/relay/map?"+q.Encode(), a.token)
 }
 
+// 账号的服务器地址解析到 Cloudflare（橙云）时，主控只能看到 Cloudflare 的 IP，会把它当成本机公网 IP 下发给节点。
+// 这时改走直连地址：relay.json 的 master 域名（默认 user.simvoice.top，灰云），其次是主控上次告诉我们的 master。
+// 两个都不是直连就照旧（只要窗口里手动填了公网 IP，主控仍能记对）。返回要用的服务器地址。
+func directServer(server string, cfg config, last string, resolve func(string) (net.IP, error)) string {
+	u, err := url.Parse(server)
+	if err != nil || u.Hostname() == "" {
+		return server
+	}
+	if ip, err := resolve(u.Hostname()); err != nil || !cloudflareIP(ip) {
+		return server
+	}
+	var candidates []string
+	if m, err := url.Parse(cfg.Master); err == nil && m.Hostname() != "" {
+		candidates = append(candidates, m.Hostname())
+	}
+	if last != "" {
+		candidates = append(candidates, last)
+	}
+	for _, host := range candidates {
+		if host == u.Hostname() {
+			continue
+		}
+		if ip, err := resolve(host); err == nil && !cloudflareIP(ip) {
+			return "https://" + host + strings.TrimRight(u.Path, "/")
+		}
+	}
+	return server
+}
+
 // 没登录（老方式）：主控按本机 IP 认。
 func fetchLegacyMap(client *http.Client, cfg config) (masterMap, error) {
 	return getMap(client, cfg.Master+"/v1/relay/map", "")
@@ -199,7 +230,7 @@ func runMaster(cfg config, rt *router, dir string) *masterLink {
 	}
 	go func() {
 		wasOK := false
-		lastSaved := ""
+		lastSaved, lastDirect := "", ""
 		var acct *account
 		acctStamp := int64(-1)
 		for {
@@ -228,7 +259,16 @@ func runMaster(cfg config, rt *router, dir string) *masterLink {
 			var err error
 			switch {
 			case acct != nil:
-				m, err = fetchMap(api, acct)
+				use := *acct
+				link.mu.Lock()
+				last := link.current.Master
+				link.mu.Unlock()
+				use.Server = directServer(acct.Server, cfg, last, lookupIPv4)
+				if use.Server != acct.Server && use.Server != lastDirect {
+					log.Printf("服务器地址 %s 经过 Cloudflare 代理（橙云），主控看不到本机真实 IP：改走直连地址 %s", acct.Server, use.Server)
+				}
+				lastDirect = use.Server
+				m, err = fetchMap(api, &use)
 			case legacyErr != nil:
 				err = legacyErr
 			default:

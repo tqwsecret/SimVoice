@@ -94,10 +94,15 @@ func normalizeServer(text string) (string, error) {
 }
 
 // 访问主控用的 HTTP 客户端：系统证书（主站是正规证书）；系统 DNS 不通时用公共 DNS。
+//
+// 不复用连接：每 20 秒拿一次对照表都重新解析、重新连。以前长连接会一直粘在第一次连上的 IP 上——主控域名
+// 改了解析（换机器、从橙云改灰云）以后，1 小时后还在经 Cloudflare 的 104.22.49.42 拿表，主控就把中转机记成了
+// 这个 IP。每 20 秒多一次 TLS 握手，开销可以忽略。
 func apiClient() *http.Client {
 	dialer := &net.Dialer{Timeout: 15 * time.Second}
 	transport := &http.Transport{
 		Proxy:               nil,
+		DisableKeepAlives:   true,
 		TLSHandshakeTimeout: 20 * time.Second,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(addr)
@@ -201,7 +206,9 @@ func login(server, email, password, name, publicIP string) (*account, masterMap,
 	if a.Email == "" {
 		a.Email = email
 	}
-	m, err = fetchMap(client, a)
+	probe := *a
+	probe.Server = directServer(server, loadConfig(dataDir()), "", lookupIPv4)
+	m, err = fetchMap(client, &probe)
 	if err != nil {
 		_, _ = callAPI(client, "POST", server, "/v1/auth/logout", a.token, map[string]string{})
 		return nil, m, err

@@ -196,6 +196,20 @@ def public_ipv4(text):
 _NOT_PUBLIC = [ipaddress.IPv4Network(n) for n in (
     "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
     "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4")]
+# Cloudflare 的地址（https://www.cloudflare.com/ips-v4）：中转程序经橙云域名来拿对照表时，来访 IP 是这些，
+# 不是中转机自己的；记下来节点就会让板子把声音发给 Cloudflare（2026-12-07 记成过 104.22.49.42）。
+_CLOUDFLARE = [ipaddress.IPv4Network(n) for n in (
+    "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18",
+    "108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22", "198.41.128.0/17",
+    "162.158.0.0/15", "104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22")]
+
+
+def cloudflare_ip(text):
+    try:
+        ip = ipaddress.IPv4Address(str(text))
+    except (ipaddress.AddressValueError, ValueError):
+        return False
+    return any(ip in net for net in _CLOUDFLARE)
 
 
 # 中转机心跳：超过 RELAY_DOWN_AFTER 秒没来拿对照表就当它挂了，
@@ -3653,6 +3667,9 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                 host = wanted or client
                 if not public_ipv4(host):
                     self.reply(400, {"error": "拿不到这台中转机的公网 IPv4（%s）：请在中转程序里手动填写公网 IP" % (wanted or client)})
+                    return
+                if cloudflare_ip(host):
+                    self.reply(400, {"error": "经过了 Cloudflare 代理（%s），主控拿不到中转机的真实 IP：服务器地址请用直连（灰云）域名，或手动填写公网 IP" % host})
                     return
             else:
                 matches = [owner for owner, info in list(RELAYS.items()) if info["host"] == client]

@@ -4,7 +4,7 @@
 
 文档只有 4 份：根目录 `README.md`（给别人用的部署指南）、`doc/产品文档.md`（产品和开发过程）、本文件（接续）、`doc/私密.md`（机主私有：账号、地址、密钥、完整开发历史；gitignore，只在机主 Dropbox）。不要再新建文档。
 
-最后更新：2026-12-07（阶段 1b：目录再精简、文档合并成 4 份、出厂包默认英文）
+最后更新：2026-12-07（主控迁新机后：中转 3.1.0、线路换域名、出厂包重打）
 
 ---
 
@@ -18,10 +18,10 @@ SimVoice 把合宙 4G 板子上的 SIM 卡变成私有短信 / 通话网关：�
 |---|---|
 | 主控（只有一台） | 任意有公网 HTTPS 的 Linux，24 小时开机。账号、短信、通话记录、录音、升级、日志、网页版、App 接口都在这里。同时也是语音节点 `us1`。Mac / Windows 不能当主控（依赖 Asterisk + systemd） |
 | 语音节点（可无限增加） | 任意 Linux，`vps/scripts/node_install.sh --enroll` 一键加入（主控上 `vps/scripts/enroll_node.sh` 生成带一次性 token 的命令）。端点和凭据由主控同步（`node_sync.py` ↔ `node_ingest.py`） |
-| 中转（可选） | `tools/relay`（Go，Windows 程序），必须用账号登录，每 20 秒向主控拿对照表并上报本机 IP；板子 → 中转 → 板子选的节点。Windows 上不能跑节点（没有 Asterisk），要让同一家云当节点就开一台 Linux |
+| 中转（可选） | `tools/relay`（Go，Windows 程序），必须用账号登录，每 20 秒向主控拿对照表并上报本机 IP；板子 → 中转 → 板子选的节点。3.1.0 起还转板子的控制通道（TCP 13801 → 主控 18443，原样透传，每条连接重新解析主控域名；安装 / 启动时自动删掉以前手工配的 netsh portproxy）。拿对照表不复用连接，服务器地址是橙云时自动改走直连域名；主控也拒绝把 Cloudflare IP 记成中转机。Windows 上不能跑节点（没有 Asterisk），要让同一家云当节点就开一台 Linux |
 | 辅助工具 | `tools/bridge`：USB 桥接、看板子日志、给板子配 Wi‑Fi；登录后才能拉升级脚本 / 烧录包（目前只有 Windows 版做了登录，见第 5 节） |
 
-现网（机主私有信息，具体地址见本机 `vps/config.local.jsonc`，不在仓库里）：主控 us1（美国）、us2/us3（美国节点，计划删除，删之前问机主）、hk（香港节点）、阿里云北京 Windows 中转。
+现网（机主私有信息，具体地址见本机 `vps/config.local.jsonc`，不在仓库里）：主控 us1（美国，2026-12-07 迁到新机，域名 user.simvoice.top）、us3（美国节点，域名改成 usbakup.simvoice.top）、hk（香港节点）、阿里云北京 Windows 中转。线路名 us1/us3 不变，只是域名换了；us1/us2/us3.simvoice.top 的 DNS 已删。给线路换域名用 `vps/opt-simvoice/node_rename.py <线路> <新域名> [--yes]`（主控上 root 运行）。
 
 ## 3. 目录
 
@@ -66,7 +66,8 @@ doc/                 产品文档.md、HANDOFF.md、私密.md（本机）
 - Air8000W 2.4.20 已发布。`wlan.hostname` 设置后读回是 nil（三种写法都一样），是否生效要机主看路由器设备列表（应显示 `SimVoiceE610`）。不生效就是固件不支持，删掉这段即可。
 - 出厂烧录包里是 2.4.19 的脚本，新板子上线后会自动升到 2.4.20，暂不重打。
 - 7766 的 App 注册香港一直「密码错误」：香港新机的 Asterisk 默认加载了 chan_sip，抢走 /ws。已在 `node_asterisk_setup.sh` 加 `noload => chan_sip.so` 并在香港执行；**还没用真 App 验证**，App 打开后看香港 `/var/log/asterisk/messages.log`。
-- us2（66.63.166.248）已用 `node_remove.py` 删除（主控 nginx 的 /ws-us2 也删了），机器本身由机主在云厂商退掉。**us3 保留**（本机 SSH 登不上，公钥不对）。
+- us2（66.63.166.248）已用 `node_remove.py` 删除（主控 nginx 的 /ws-us2 也删了），机器本身由机主在云厂商退掉。**us3 保留**（域名改成 usbakup.simvoice.top；本机 SSH 登不上，公钥不对，它自己的 site_config 没核对过）。
+- `configure.py render` 现在会报 `ports.us2_ws_tunnel` 不存在：删 us2 时没删 `vps/etc-asterisk/simvoice-web-us2.conf.tmpl` 和 `vps/nginx/site.conf.tmpl` 里的 /ws-us2 段。要用 render 前先清掉。
 - 出厂包含共享设备密钥：只用 `vps/scripts/downloads.sh push ... --user <机主邮箱>` 放到机主自己的下载区，**不要放 all/**，也不要进仓库。
 - us3 从本机 SSH 登不上（公钥不对）；如果它是 git 形态，目录调整后它的自动更新会停（运行副本被删）。计划删除 us3，删前问机主。
 - 网店、翻墙等和本项目无关的服务也跑在香港节点上（443 由 nginx 按 SNI 分流），**不要动香港节点上非 SimVoice 的东西**。
@@ -104,3 +105,4 @@ doc/                 产品文档.md、HANDOFF.md、私密.md（本机）
 - 2026-12-07　iOS 1.1.3 (15)（已传 TestFlight，按机主要求整理设置页）：第一块 = 账户（邮箱、服务器 · 分机号，绿 = 通话已连上、红 = 没连上，点分机号重连；下面紧跟修改密码 / 退出登录）；删「本机与服务器」整块、SIM 绑定行、经中转 / 测速 / 重启 / SIM 区 / 4G 用量 / 注销的说明文字、出口网络行；更新脚本和一键重启一行；接听设置的「保存」放标题行右边；重命名 / 转让 / 移除一行；第三方通知收进二级页；管理挪到关于前面。模拟器编译要用 `CODE_SIGN_IDENTITY=-`（不签名存不进钥匙串，会掉登录、显示「密钥保存失败」）。
 - 2026-12-07　iOS 1.1.3 (16)（已传 TestFlight）：设置页去空白：第三方通知、管理并进「App 设置」块，注销并进「关于」块，块间距收紧（iOS 17+）；「保存偏好」挪到「App 设置」标题右边。
 - 2026-12-07　iOS 1.1.3 (17)（已传 TestFlight）：其他页面逐页检查。会话页隐藏底部标签栏、打开即在最新一条；短信空列表连上时只写「还没有短信」；通话详情号码不重复、按钮叫「回拨」；语音列表时间格式和短信统一；留言详情去掉 Whisper 提示，中文转写不显示翻译按钮；联系人号码按 prettyPhone 显示。定时静音：去掉长说明（只留一句），时间和时区合一块，跨天写「结束（次日）」，保存挪到右上角；设置里这一行不再写「设置」，关机中才显示橙色。诊断日志去掉长说明。上网方式：去掉「当前线路」（在用的那条绿色），没连上时直接写原因（没检测到桥接 / 这张卡禁止 4G 上网），主用线路并进第一块，删掉三段说明，连着 Wi‑Fi 时不显示扫描按钮。Telegram / 各通知渠道：保存挪到右上角，去掉说明（渠道的填写指引保留）。管理 → 设备详情：状态绿色、网络显示成 Wi‑Fi / 4G、收回按钮挪到最下、说明挪进确认弹窗。
+- 2026-12-07　主控迁到新机后的收尾：中转 3.1.0（`build/relay/SimVoiceRelay.exe`，双击覆盖安装）把板子控制通道 13801 → 主控 18443 做进程序（每条连接重新解析主控域名，自动删旧 portproxy、放行防火墙 TCP）；拿对照表不复用连接（旧版长连接粘在 Cloudflare 104.22.49.42 上，主控把中转机记成了它），服务器地址是橙云时自动改走直连域名；主控 `/v1/relay/map` 拒绝 Cloudflare 来访 IP。新增 `node_rename.py`（线路换域名：site_config、nodes.json、通话账号文件、nginx server_name、证书重签）。出厂配置的 `SIP_SERVER` 默认值从旧主控 IP 改成 user.simvoice.top（统一配置 boards.china/canada），Air8000W 通用出厂包用 2.4.20 重打（`air/Air8000W-出厂烧录.soc`，副本在 `build/flash/`，旧包留在 `build/flash/旧版-20261207/`）；**家用包（带 Wi-Fi）没重打**（要 `XD_WIFI_PASSWORD`）。已发出的板子不用重烧：主控每次心跳都会下发 SIP 地址，`APP_API_URL`、`APP_RELAY_URL` 没变。

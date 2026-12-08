@@ -9,6 +9,9 @@
 // 同时也是心跳——本程序停了超过 3 分钟，主控会让这些板子自动改回直连节点，恢复后再自动切回来。
 // 节点给勾了中转的板子设 media_address=本机 IP，板子才会把声音发到这里。
 //
+// 另外还转板子的控制通道（TCP 13801 → 主控 18443，原样透传，TLS 是板子和主控端到端的）：每条新连接重新解析
+// 主控域名，主控换 IP 不用改任何东西。以前这段靠 Windows 手工配的 netsh portproxy，安装 / 启动时自动删掉它。
+//
 // 一个 exe 两种身份：
 //   - 双击打开：状态窗口（要管理员）。第一次打开自动安装到 C:\ProgramData\SimVoiceRelay、放行防火墙、
 //     建一个开机启动的计划任务（SYSTEM 身份，不用登录也运行）并启动它；顺带清掉旧版「SimVoice 国内节点」。
@@ -29,7 +32,7 @@ import (
 	"time"
 )
 
-const version = "3.0.0"
+const version = "3.1.0"
 
 // 运行状态：后台进程每 5 秒写一次，窗口读它显示。
 type status struct {
@@ -43,7 +46,7 @@ type status struct {
 	Account   string            `json:"account,omitempty"` // 已登录的「邮箱 @ 服务器」
 	Name      string            `json:"name,omitempty"`    // 主控记下的中转机名字
 	Host      string            `json:"host,omitempty"`    // 主控认定的本机公网 IP
-	Nodes     map[string]string `json:"nodes"`  // 线路名 → 节点域名
+	Nodes     map[string]string `json:"nodes"`             // 线路名 → 节点域名
 	Boards    []board           `json:"boards"`
 	Sessions  int64             `json:"sessions"`
 	In1m      int64             `json:"in_1m"`
@@ -52,6 +55,14 @@ type status struct {
 	OutTotal  int64             `json:"out_total"`
 	Dropped   int64             `json:"dropped"`
 	FailPorts []int             `json:"fail_ports,omitempty"`
+	// 板子控制通道（TCP 透传到主控，见 tcpfwd.go）
+	TCPPort   int    `json:"tcp_port"`
+	TCPReady  bool   `json:"tcp_ready"`
+	TCPTarget string `json:"tcp_target,omitempty"`
+	TCPIP     string `json:"tcp_ip,omitempty"` // 最近一次解析到的主控 IP
+	TCPActive int64  `json:"tcp_active"`
+	TCPTotal  int64  `json:"tcp_total"`
+	TCPErr    string `json:"tcp_err,omitempty"`
 }
 
 func dataDir() string {
@@ -119,6 +130,7 @@ func runBackground(console bool) {
 	rt := newRouter()
 	link := runMaster(cfg, rt, dir)
 	r := startRelay(cfg, rt)
+	tcp := startTCPForward(cfg)
 	st := status{Version: version, Since: time.Now().Unix()}
 	statusPath := filepath.Join(dir, "status.json")
 	type sample struct {
@@ -146,6 +158,8 @@ func runBackground(console bool) {
 		r.mu.Lock()
 		st.FailPorts = append([]int(nil), r.failed...)
 		r.mu.Unlock()
+		st.TCPPort = cfg.TCPPort
+		st.TCPReady, st.TCPActive, st.TCPTotal, st.TCPTarget, st.TCPIP, st.TCPErr = tcp.state()
 		writeJSON(statusPath, st)
 		if now.Second() < 5 && now.Minute()%10 == 0 {
 			log.Printf("运行中：最近 1 分钟 板子→节点 %d 包，节点→板子 %d 包，当前 %d 个来访地址", st.In1m, st.Out1m, st.Sessions)

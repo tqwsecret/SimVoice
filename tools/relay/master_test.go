@@ -85,3 +85,14 @@ func TestNormalizeServer(t *testing.T) {
 		t.Fatal("http 应拒绝")
 	}
 }
+
+// 每次拿表都重新解析、重新连：长连接会粘在旧 IP 上（2026-12-07 粘在 Cloudflare 的 104.22.49.42）。
+func TestClientsDoNotKeepAlive(t *testing.T) {
+	if !apiClient().Transport.(*http.Transport).DisableKeepAlives {
+		t.Fatal("apiClient 不能复用连接")
+	}
+	c, err := masterClient(defaults())
+	if err != nil || !c.Transport.(*http.Transport).DisableKeepAlives {
+		t.Fatal("masterClient 不能复用连接")
+	}
+}
