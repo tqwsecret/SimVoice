@@ -2496,7 +2496,9 @@ struct Preferences: Codable {
     // 设备管理：重拉设备列表 / 注册新网关 / 给网关改名。
     private func reloadDevices() async {
         if let page: DevicesPage = try? await request("devices") {
-            if devices != page.items { devices = page.items }
+            // 设备 1 的占位行（主控每次启动补建，留给用共享密钥烧录的第一块板子接管；没有 IMEI、从没上线）不是真板子，不显示。
+            let items = page.items.filter { !($0.id == 1 && ($0.imei ?? "").isEmpty && ($0.last_seen ?? 0) == 0) }
+            if devices != items { devices = items }
             for item in page.items { voiceRouteNames.merge(item.route_labels ?? [:]) { _, new in new } }   // 值没变不写，避免无谓重绘
             // 选中的设备若已不在列表里（被删 / 换了账号），退回默认设备，避免列表整页空白。
             // 选中的那台已经不在列表里（被删 / 换了账号）：退回「全部 SIM」，由 currentDeviceInfo 兜底解析。
@@ -6882,7 +6884,10 @@ struct AdminView: View {
     private func load() async {
         loading = true
         defer { loading = false }
-        if let items = await store.adminDevices() { devices = items; failed = false } else { failed = true }
+        if let items = await store.adminDevices() {
+            devices = items.filter { !($0.id == 1 && $0.imei.isEmpty && ($0.last_seen ?? 0) == 0) }   // 设备 1 的占位行不显示
+            failed = false
+        } else { failed = true }
     }
 }
 
