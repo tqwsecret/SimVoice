@@ -171,6 +171,8 @@ def normalize_sms_number(raw, mcc):
 
 # 语音节点：美国是主控，也是默认节点。网关和 App 账号由 node_sync 自动同步到每个节点，所以任何 SIM 都能选任何节点。
 VOICE_ROUTES = dict(SITE["voice_routes"])
+# 线路显示名（App 设置页）：按用户在 DNS 里起的节点名（us / hk / usbakup），不显示内部代号 us1/us3。没配的用代号大写。
+ROUTE_LABELS = dict(SITE.get("route_labels") or {})
 # 中转（tools/relay = SimVoice 中转程序，例如装在阿里云北京的 Windows 上）：每个账号可以有一台自己的中转机。
 # 中转程序用账号登录（和 App 一样），每 20 秒来拿一次对照表（/v1/relay/map），同时登记自己的公网 IPv4。
 # 设备在选好的节点之外可以勾「经中转」：勾了就让板子把 SIP 和通话声音发到这个账号的中转机，中转机按板子选的节点
@@ -951,6 +953,7 @@ def list_devices(db, now=None, owner_id=None):
                           # 语音线路：App 打电话连 sip_host，设置页按 routes 显示可选项。
                           route=voice_route_of(row["sip_server"]),
                           routes=voice_routes_for(row["sip_endpoint"]),
+                          route_labels={r: ROUTE_LABELS.get(r) or r.upper() for r in voice_routes_for(row["sip_endpoint"])},
                           sip_host=VOICE_ROUTES[voice_route_of(row["sip_server"])],
                           # 经中转：每台设备自己勾；relay_available=机主登录过中转程序才显示勾选框，relay_name=中转机名字。
                           relay=relay_wanted(row), relay_available=relay_of(row["owner_id"]) is not None,

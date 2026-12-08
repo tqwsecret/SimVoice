@@ -775,6 +775,8 @@ struct DeviceInfo: Decodable, Identifiable, Hashable {
     /// 语音线路：`route` = 当前线路（us1/us2），`routes` = 可选线路，`sip_host` = 这张卡打电话连哪台服务器。
     let route: String?
     let routes: [String]?
+    /// 线路显示名（主控按 DNS 节点名给：us1 → US）；老主控没有这项。
+    let route_labels: [String: String]?
     let sip_host: String?
     /// 网关是否已连上选中的线路；nil = 网关脚本太旧，没有上报。
     let route_ready: Bool?
@@ -2009,9 +2011,10 @@ private struct OkReply: Decodable { let ok: Bool }
 private struct RouteTestReply: Decodable { let ok: Bool; let requested_at: Double }
 
 /// 版本号是否不低于 minimum（按数字逐段比较，1.3.35 > 1.3.9）。
-/// 语音线路（节点）的显示名：线路名大写（US1、HK…）。是否经中转是单独的勾选。
+/// 语音线路（节点）的显示名：主控下发的名字（US、HK、USBAKUP），没有就用线路名大写。是否经中转是单独的勾选。
+@MainActor var voiceRouteNames: [String: String] = [:]
 @MainActor func voiceRouteLabel(_ route: String, _ lang: LanguageManager) -> String {
-    route.uppercased()
+    voiceRouteNames[route] ?? route.uppercased()
 }
 
 func versionAtLeast(_ version: String?, _ minimum: String) -> Bool {
@@ -2493,7 +2496,8 @@ struct Preferences: Codable {
     // 设备管理：重拉设备列表 / 注册新网关 / 给网关改名。
     private func reloadDevices() async {
         if let page: DevicesPage = try? await request("devices") {
-            if devices != page.items { devices = page.items }   // 值没变不写，避免无谓重绘
+            if devices != page.items { devices = page.items }
+            for item in page.items { voiceRouteNames.merge(item.route_labels ?? [:]) { _, new in new } }   // 值没变不写，避免无谓重绘
             // 选中的设备若已不在列表里（被删 / 换了账号），退回默认设备，避免列表整页空白。
             // 选中的那台已经不在列表里（被删 / 换了账号）：退回「全部 SIM」，由 currentDeviceInfo 兜底解析。
             if activeDevice != nil, !page.items.contains(where: { $0.id == activeDevice }) {
