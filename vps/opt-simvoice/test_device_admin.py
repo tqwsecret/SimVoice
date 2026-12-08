@@ -245,6 +245,18 @@ class DeviceAdminTest(unittest.TestCase):
         self.assertNotIn(self.device2_id, [d["id"] for d in self.call("admin/devices")[1]["items"]])
         self.assertEqual(self.call("admin/devices/%d/delete" % self.device2_id, {})[0], 404)
 
+    def test_admin_delete_device_one_stays_deleted(self):
+        # 设备 1 是主控每次启动补建的占位：管理员删掉后，重启、共享密钥新板子上来都不能把它建回来。
+        self.assertEqual(self.call("admin/devices/1/delete", {})[0], 200)
+        server.init(self.path)
+        server.register_legacy_device(self.path, "legacy-shared-token-for-test-0000000000")
+        with server.connect(self.path) as db:
+            new_id = server.adopt_new_imei(db, "864000000000009")
+            db.commit()
+            self.assertNotEqual(new_id, 1)
+            self.assertIsNone(db.execute("SELECT 1 FROM device WHERE id=1").fetchone())
+        self.assertNotIn(1, [d["id"] for d in self.call("admin/devices")[1]["items"]])
+
     def test_reclaim_by_new_owner_rotates_gateway_secret(self):
         # 移除后重新被另一个账号认领：认领这一步轮换密码（不移除时轮换，避免板子 401 被 fail2ban）。
         with server.connect(self.path) as db:

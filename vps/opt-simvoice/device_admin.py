@@ -178,6 +178,14 @@ def release_device(db, device_id, actor_id, mode, by_admin=False, now=None):
     return dict(owner_id=owner, trash_id=trash_id)
 
 
+def device_one_retired(db):
+    """管理员删过设备 1 → 主控不再自动补建它（启动时、共享密钥新板子上来时都不再接管 1 号）。"""
+    try:
+        return bool(db.execute("SELECT 1 FROM retired_device WHERE id=1").fetchone())
+    except Exception:
+        return False   # 表懒建：没删过就没有这张表
+
+
 def delete_device(db, device_id, actor_id):
     """彻底删除一台未认领的设备（管理员；先收回再删）。机主的短信、通话、录音和回收站不动，
     只删设备本身和只属于它的运行记录（升级事件、设备日志、转让）。板子重新烧录后按 IMEI 重新登记。"""
@@ -192,6 +200,10 @@ def delete_device(db, device_id, actor_id):
         except Exception:
             pass   # 有的表懒建
     db.execute("DELETE FROM device WHERE id=?", (int(device_id),))
+    if int(device_id) == 1:
+        # 设备 1 是「默认设备」占位，主控每次启动都会补建；删了就记下来，别再建回来。
+        db.execute("CREATE TABLE IF NOT EXISTS retired_device (id INTEGER PRIMARY KEY, at REAL NOT NULL)")
+        db.execute("INSERT OR REPLACE INTO retired_device(id, at) VALUES(1, ?)", (time.time(),))
     audit(db, actor_id, "device_delete:%s:admin" % int(device_id))
     return None
 

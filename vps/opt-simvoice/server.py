@@ -1092,6 +1092,8 @@ def register_legacy_device(path, device_token):
     只在 id=1 的对应列还空着时填，绝不覆盖已经登记过的值（否则每次重启都会把用户改过的名字冲掉）。
     """
     with connect(path) as db:
+        if device_admin.device_one_retired(db):
+            return   # 管理员删掉了设备 1：不再补建
         db.execute("INSERT OR IGNORE INTO device(id, seen) VALUES(1, 0)")
         db.execute("UPDATE device SET token=? WHERE id=1 AND (token IS NULL OR token='')", (device_token,))
         db.execute("UPDATE device SET name=? WHERE id=1 AND (name IS NULL OR name='')", (DEFAULT_DEVICE_NAME,))
@@ -2049,8 +2051,10 @@ def adopt_new_imei(db, imei, owner_id=None, device_key_hash=None):
     「IMEI + 手机号」认领（能力与语音路由在**这里**就按规则补齐，认领后不用再改库）。
     【多租户 2026-10-29】共享密钥属于管理员账号，新行必须写 owner_id，否则 list_devices 看不到。
     """
-    db.execute("INSERT OR IGNORE INTO device(id, seen) VALUES(1, 0)")
-    if is_placeholder_device_one(db):
+    retired = device_admin.device_one_retired(db)   # 删过设备 1：新板子一律另建一行等认领
+    if not retired:
+        db.execute("INSERT OR IGNORE INTO device(id, seen) VALUES(1, 0)")
+    if not retired and is_placeholder_device_one(db):
         apply_device_defaults(db, 1, None)   # 占位行上本来就有能力和 1001，缺了才补
         db.execute("UPDATE device SET imei=?, seen=? WHERE id=1", (imei, time.time()))
         # 设备带了独立凭据就顺手绑上（占位行是共享密钥设备，更需要绑定）。
@@ -2551,7 +2555,8 @@ def init(path, owner_email=None):
             db.execute("DROP TABLE contacts_legacy")
         # token 唯一（多条 NULL 允许，故用「部分索引」）。设备 1 一定存在：单设备部署的默认设备。
         db.execute("CREATE UNIQUE INDEX IF NOT EXISTS device_token_idx ON device(token) WHERE token IS NOT NULL")
-        db.execute("INSERT OR IGNORE INTO device(id, seen, claimed) VALUES(1, 0, 1)")
+        if not device_admin.device_one_retired(db):
+            db.execute("INSERT OR IGNORE INTO device(id, seen, claimed) VALUES(1, 0, 1)")
         # 全新库的设备 1 是在上面 backfill 之后才插入的，这里补一次归属；
         # 否则它 owner_id 为 NULL（或 claimed 为 NULL），账号连自己的第一台设备都看不到/发不了短信。
         db.execute("UPDATE device SET owner_id=?, claimed=1 WHERE id=1 AND (owner_id IS NULL OR claimed IS NULL)",
