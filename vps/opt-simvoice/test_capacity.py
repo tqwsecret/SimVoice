@@ -54,6 +54,23 @@ class CapacityTest(unittest.TestCase):
         headers, response = bytes(connection.output).split(b"\r\n\r\n", 1)
         return int(headers.split()[1]), json.loads(response)
 
+    def test_rotated_shared_device_key_accepts_previous_only_while_configured(self):
+        # 换共享设备密钥：过渡期新旧都认；把 SIMVOICE_DEVICE_TOKEN_PREV 删掉后旧密钥 401。
+        with server.connect(self.path) as db:
+            db.execute("UPDATE device SET token=NULL")
+            db.commit()
+        old, new = "d" * 32, "n" * 32
+        os.environ["SIMVOICE_DEVICE_TOKEN_PREV"] = old
+        try:
+            self.api = server.handler(self.path, "a" * 32, new, VOICE, str(self.root))
+            self.assertNotEqual(self.call("device/poll", {}, token=old)[0], 401)
+            self.assertNotEqual(self.call("device/poll", {}, token=new)[0], 401)
+        finally:
+            del os.environ["SIMVOICE_DEVICE_TOKEN_PREV"]
+        self.api = server.handler(self.path, "a" * 32, new, VOICE, str(self.root))
+        self.assertEqual(self.call("device/poll", {}, token=old)[0], 401)
+        self.assertNotEqual(self.call("device/poll", {}, token=new)[0], 401)
+
     def make_devices(self, token, count, start=0):
         ids = []
         for n in range(count):

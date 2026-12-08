@@ -2985,6 +2985,14 @@ def fota_manifest(folder, model="", strict=False, imei=""):
                 per_device=per_device)
 
 def handler(path, token, device_token=None, voice_account=None, voice_root=None, owner_id=1, firmware_dir=None):
+    # 【换共享设备密钥 2026-12-08】过渡期主控同时认新旧两把：SIMVOICE_DEVICE_TOKEN_PREV = 换下来的旧密钥。
+    # 板子靠脚本升级换上新密钥后，把 _PREV 删掉，旧固件就连不上了。
+    previous = os.environ.get("SIMVOICE_DEVICE_TOKEN_PREV", "")
+    shared_keys = [k for k in (device_token, previous if len(previous) >= 32 and previous != token else "") if k]
+
+    def shared_key(supplied):
+        return any(hmac.compare_digest(supplied, ("Bearer " + k).encode()) for k in shared_keys)
+
     class API(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass  # No phone numbers, content or credentials in access logs.
@@ -3058,11 +3066,11 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                     # （register_legacy_device 会把 env 密钥存给设备 1），于是这一支就命中了、压根走不到下面的回落分支
                     # → legacy_device_key 恒为 False → poll 里的「按 IMEI 认设备」永远不生效（不同 IMEI 都被算成设备 1）。
                     # 所以这里补一次：提交的就是那把共享密钥时，照样标记为共享密钥。
-                    if hmac.compare_digest(supplied, ("Bearer " + device_token).encode()):
+                    if shared_key(supplied):
                         self.legacy_device_key = True
                     return True
             # 注册表里没有匹配（老库刚升级、或测试环境直接传 env 密钥）：回落到旧『单一设备密钥』→ 设备 1。
-            if hmac.compare_digest(supplied, ("Bearer " + device_token).encode()):
+            if shared_key(supplied):
                 self.device_id = 1
                 self.user_id = owner_id
                 self.auth_kind = "device"
