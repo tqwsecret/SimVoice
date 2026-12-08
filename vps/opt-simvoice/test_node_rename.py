@@ -37,5 +37,11 @@ class PlanSiteTest(unittest.TestCase):
         self.assertIn("  server_name us1.example.test;", out)   # 只剩它一个的不动
 
 
+class RunTest(unittest.TestCase):
+    def test_missing_command_does_not_crash(self):
+        from node_rename import run
+        self.assertNotEqual(run(["no-such-command-simvoice"]).returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

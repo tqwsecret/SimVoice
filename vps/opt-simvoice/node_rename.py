@@ -3,6 +3,8 @@
 
     python3 /opt/simvoice/node_rename.py <线路名> <新域名>          # 先列出会做什么，不改任何东西
     python3 /opt/simvoice/node_rename.py <线路名> <新域名> --yes    # 真的改
+    python3 /opt/simvoice/node_rename.py <线路名> <新域名> --old=<旧域名> --yes
+                                    # 线路已经是新域名（上次中途停了）时，补做 nginx / 证书 / 重启
 
 做的事：
   1. site_config.json：线路表、网页 / App 的 WSS 列表里的旧域名换成新域名，旧域名记进 retired_voice_hosts；
@@ -18,6 +20,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -76,8 +79,19 @@ def env_value(key):
     return ""
 
 
+def nginx_bin():
+    """宝塔装的 nginx 不在 PATH 里（2026-12-07 新主控上第一次运行就卡在这）。"""
+    return shutil.which("nginx") or next((p for p in ("/www/server/nginx/sbin/nginx", "/usr/sbin/nginx")
+                                          if os.path.exists(p)), "nginx")
+
+
 def run(cmd, timeout=120):
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if cmd and cmd[0] == "nginx":
+        cmd = [nginx_bin()] + cmd[1:]
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return subprocess.CompletedProcess(cmd, 127, "", str(error))
 
 
 def count_devices(host):
@@ -141,6 +155,7 @@ def main(argv):
     if len(args) != 2:
         raise SystemExit(__doc__)
     name, new_host, really = args[0], args[1].strip().lower(), "--yes" in argv
+    given_old = next((a.split("=", 1)[1].strip().lower() for a in argv if a.startswith("--old=")), "")
     if not HOST_RE.match(new_host):
         raise SystemExit("新域名不对：%s" % new_host)
     site = json.loads(SITE_FILE.read_text())
@@ -152,7 +167,9 @@ def main(argv):
         raise SystemExit("没有叫 %s 的线路。现有：%s" % (name, ", ".join(sorted(set(site.get("voice_routes") or {}) | set(registry)))))
     new_site, old = plan_site(site, name, new_host)
     old = old or (registry.get(name) or {}).get("host")
-    if old == new_host and new_site == site:
+    if old == new_host and given_old:
+        old = given_old   # 线路已经改好，只补做和旧域名有关的 nginx / 证书
+    elif old == new_host and new_site == site:
         print("线路 %s 已经是 %s，不用改" % (name, new_host))
         return 0
     voice_file = Path(env_value("SIMVOICE_VOICE_CONFIG")) if name == MASTER and env_value("SIMVOICE_VOICE_CONFIG") else None

@@ -58,7 +58,13 @@ def drop_lines(path, keep):
 
 
 def run(cmd):
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    if cmd and cmd[0] == "nginx":
+        from node_rename import nginx_bin   # 宝塔的 nginx 不在 PATH 里
+        cmd = [nginx_bin()] + cmd[1:]
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return subprocess.CompletedProcess(cmd, 127, "", str(error))
 
 
 def count_devices(host):
