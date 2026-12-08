@@ -478,6 +478,9 @@ enum L10n {
         "内容（只读）": "Content (read-only)",
         "管理员只能查看，不能用别人的设备打电话、收发短信；录音只显示记录，不能播放。": "Admins can only view: they can't call or text with someone else's device, and recordings are listed but can't be played.",
         "收回这台设备？": "Take this device back?",
+        "彻底删除设备": "Delete device",
+        "彻底删除这台设备？": "Delete this device?",
+        "设备从后台消失，重新烧录后再认领。机主的短信、通话、录音仍留在机主账户里。": "The device disappears from the admin list; reflash it to claim it again. The owner's messages, calls and recordings stay in their account.",
         "收回": "Take back",
         "回收站是空的": "Trash is empty",
         "加载失败，下拉重试": "Couldn't load. Pull down to retry.",
@@ -2797,6 +2800,13 @@ struct Preferences: Codable {
         busy = true
         defer { busy = false }
         let (_, error) = await apiPost("admin/devices/\(device)/reclaim")
+        return error
+    }
+    /// 彻底删除设备（先收回再删设备记录；机主的短信、通话、录音保留）。
+    func adminDeleteDevice(device: Int) async -> String? {
+        busy = true
+        defer { busy = false }
+        let (_, error) = await apiPost("admin/devices/\(device)/delete")
         return error
     }
     /// 回收站：restore / purge。
@@ -6881,6 +6891,7 @@ struct AdminDeviceView: View {
     @State private var items: [AdminContentItem] = []
     @State private var loading = false
     @State private var confirmReclaim = false
+    @State private var confirmDelete = false
     @State private var error: String?
 
     var body: some View {
@@ -6928,11 +6939,12 @@ struct AdminDeviceView: View {
                     }
                 }
             }
-            if device.claimed {
-                Section {
+            Section {
+                if device.claimed {
                     Button(lang.t("收回到设备池"), role: .destructive) { confirmReclaim = true }.disabled(store.busy)
-                    if let error { Text(error).font(.footnote).foregroundStyle(.red) }
                 }
+                Button(lang.t("彻底删除设备"), role: .destructive) { confirmDelete = true }.disabled(store.busy)
+                if let error { Text(error).font(.footnote).foregroundStyle(.red) }
             }
         }
         .compactSections()
@@ -6951,6 +6963,15 @@ struct AdminDeviceView: View {
                 }
             }
         } message: { Text(device.owner_email + "\n" + lang.t("解除和机主的绑定，机主的短信、通话、录音仍留在机主账户里。")) }
+        .alert(lang.t("彻底删除这台设备？"), isPresented: $confirmDelete) {
+            Button(lang.t("取消"), role: .cancel) { }
+            Button(lang.t("删除"), role: .destructive) {
+                Task {
+                    error = await store.adminDeleteDevice(device: device.id)
+                    if error == nil { dismiss() }
+                }
+            }
+        } message: { Text(lang.t("设备从后台消失，重新烧录后再认领。机主的短信、通话、录音仍留在机主账户里。")) }
     }
 }
 

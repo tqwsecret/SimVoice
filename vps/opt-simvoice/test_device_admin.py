@@ -227,6 +227,16 @@ class DeviceAdminTest(unittest.TestCase):
         self.assertEqual(row["quiet_fly"], 0)
         self.assertIsNone(row["ota_state"])
 
+    def test_admin_delete_device_removes_row_keeps_owner_history(self):
+        message_id = self.add_message()
+        self.assertEqual(self.call("admin/devices/%d/delete" % self.device2_id, {}, token=self.user2)[0], 403)
+        self.assertEqual(self.call("admin/devices/%d/delete" % self.device2_id, {})[0], 200)
+        with server.connect(self.path) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM device WHERE id=?", (self.device2_id,)).fetchone())
+            self.assertTrue(db.execute("SELECT 1 FROM messages WHERE id=?", (message_id,)).fetchone())
+        self.assertNotIn(self.device2_id, [d["id"] for d in self.call("admin/devices")[1]["items"]])
+        self.assertEqual(self.call("admin/devices/%d/delete" % self.device2_id, {})[0], 404)
+
     def test_reclaim_by_new_owner_rotates_gateway_secret(self):
         # 移除后重新被另一个账号认领：认领这一步轮换密码（不移除时轮换，避免板子 401 被 fail2ban）。
         with server.connect(self.path) as db:

@@ -4066,7 +4066,7 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                         write_policy(path, voice_root, owner_id)
                         write_asterisk(path)
                         self.reply(200, dict(ok=True, device_id=row["device_id"])); return
-                    admin_post = re.fullmatch(r"/v1/admin/(devices/([0-9]{1,9})/reclaim|trash/([0-9a-f]{32})/(restore|purge))",
+                    admin_post = re.fullmatch(r"/v1/admin/(devices/([0-9]{1,9})/(reclaim|delete)|trash/([0-9a-f]{32})/(restore|purge))",
                                               self.path)
                     if admin_post:
                         if not self.require_admin(): return
@@ -4081,9 +4081,14 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                             result["device_id"] = target
                             # 只清运行状态；SIP 密码等下一次被认领时再轮换（避免板子先拿旧密码 401 被 fail2ban）。
                             reset_device_runtime(db, target)
+                            if admin_post[3] == "delete":
+                                # 彻底删除 = 收回 + 删掉设备记录；和收回同一事务，finish_release 再清设置、重写策略和 Asterisk。
+                                error = device_admin.delete_device(db, target, self.user_id)
+                                if error:
+                                    db.rollback(); self.reply(409, {"error": error}); return
                             self.finish_release(db, result)
                             self.reply(200, dict(ok=True)); return
-                        trash_id, action = admin_post[3], admin_post[4]
+                        trash_id, action = admin_post[4], admin_post[5]
                         if action == "restore":
                             row, error = device_admin.restorable(db, trash_id)
                             if not row:

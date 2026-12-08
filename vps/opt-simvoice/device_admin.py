@@ -178,6 +178,24 @@ def release_device(db, device_id, actor_id, mode, by_admin=False, now=None):
     return dict(owner_id=owner, trash_id=trash_id)
 
 
+def delete_device(db, device_id, actor_id):
+    """彻底删除一台未认领的设备（管理员；先收回再删）。机主的短信、通话、录音和回收站不动，
+    只删设备本身和只属于它的运行记录（升级事件、设备日志、转让）。板子重新烧录后按 IMEI 重新登记。"""
+    row = db.execute("SELECT owner_id FROM device WHERE id=?", (int(device_id),)).fetchone()
+    if not row:
+        return "设备不存在"
+    if row["owner_id"] is not None:
+        return "设备还有机主，先收回"
+    for table in ("fota_events", "device_log", "device_transfer"):
+        try:
+            db.execute("DELETE FROM %s WHERE device_id=?" % table, (int(device_id),))
+        except Exception:
+            pass   # 有的表懒建
+    db.execute("DELETE FROM device WHERE id=?", (int(device_id),))
+    audit(db, actor_id, "device_delete:%s:admin" % int(device_id))
+    return None
+
+
 def _table_columns(db, table):
     return {r[1] for r in db.execute("PRAGMA table_info(%s)" % table)}
 
