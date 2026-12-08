@@ -173,6 +173,14 @@ def normalize_sms_number(raw, mcc):
 VOICE_ROUTES = dict(SITE["voice_routes"])
 # 线路显示名（App 设置页）：按用户在 DNS 里起的节点名（us / hk / usbakup），不显示内部代号 us1/us3。没配的用代号大写。
 ROUTE_LABELS = dict(SITE.get("route_labels") or {})
+# 节点自己的域名（测速用）：主控这台既是主控 user.simvoice.top 又是节点 us.simvoice.top。没配的用通话域名。
+NODE_HOSTS = dict(SITE.get("node_hosts") or {})
+
+
+def voice_nodes():
+    """登录后给辅助工具 / App 的节点列表（换节点、改名只改主控配置，客户端不用重新打包）。只有域名，没有密钥。"""
+    return [dict(route=name, name=ROUTE_LABELS.get(name) or name.upper(), host=NODE_HOSTS.get(name) or host,
+                 main=name == "us1") for name, host in VOICE_ROUTES.items()]
 # 中转（tools/relay = SimVoice 中转程序，例如装在阿里云北京的 Windows 上）：每个账号可以有一台自己的中转机。
 # 中转程序用账号登录（和 App 一样），每 20 秒来拿一次对照表（/v1/relay/map），同时登记自己的公网 IPv4。
 # 设备在选好的节点之外可以勾「经中转」：勾了就让板子把 SIP 和通话声音发到这个账号的中转机，中转机按板子选的节点
@@ -3901,6 +3909,8 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                     self.reply(200, dict(items=items))
                 elif self.path == "/v1/voice/account":
                     self.voice_account(db)
+                elif self.path == "/v1/voice/nodes":
+                    self.reply(200, dict(items=voice_nodes(), api_host=SITE["api_host"]))
                 elif self.path == "/v1/messages":
                     rows = db.execute("SELECT * FROM messages WHERE (owner_id=? OR (? AND owner_id IS NOT NULL)) AND deleted_at IS NULL "
                                       "ORDER BY created_at DESC LIMIT 200",

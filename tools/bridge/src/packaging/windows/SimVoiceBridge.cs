@@ -28,8 +28,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("SimVoice 辅助工具")]
 [assembly: AssemblyProduct("SimVoice 辅助工具")]
 [assembly: AssemblyCompany("SimVoice")]
-[assembly: AssemblyVersion("1.8.3.0")]
-[assembly: AssemblyFileVersion("1.8.3.0")]
+[assembly: AssemblyVersion("1.9.0.0")]
+[assembly: AssemblyFileVersion("1.9.0.0")]
 
 namespace SimVoiceBridge
 {
@@ -1191,6 +1191,48 @@ namespace SimVoiceBridge
         public SpeedServer(string name, string host, bool isMain) { Name = name; Host = host; IsMain = isMain; }
     }
 
+    /// 节点列表登录后从主控拿（GET /v1/voice/nodes）：换节点、改名只改主控，不用重新打包。
+    /// 没登录或主控连不上时用打包时带的 SpeedServers.All。
+    static class NodeList
+    {
+        public static SpeedServer[] Current = SpeedServers.All;
+        public static string ApiHost = new Uri(ScriptSync.DefaultServer).Host;   // 短信和心跳的 HTTPS 测这个
+
+        public static bool Refresh()
+        {
+            string server = Settings.Server ?? ScriptSync.DefaultServer, token = Settings.Token;
+            if (token == null) return false;
+            try
+            {
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+                var request = (HttpWebRequest)WebRequest.Create(server.TrimEnd('/') + "/v1/voice/nodes");
+                request.Proxy = null;
+                request.Timeout = 8000;
+                request.ReadWriteTimeout = 8000;
+                request.Headers["Authorization"] = "Bearer " + token;
+                using (var response = request.GetResponse())
+                using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
+                {
+                    var data = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
+                    var items = data["items"] as System.Collections.ArrayList;
+                    var list = new List<SpeedServer>();
+                    foreach (Dictionary<string, object> item in items)
+                    {
+                        string name = item["name"] as string, host = item["host"] as string;
+                        if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(host) || Uri.CheckHostName(host) != UriHostNameType.Dns) continue;
+                        list.Add(new SpeedServer(name, host, item.ContainsKey("main") && item["main"] is bool && (bool)item["main"]));
+                    }
+                    if (list.Count == 0) return false;
+                    object api;
+                    if (data.TryGetValue("api_host", out api) && api is string && Uri.CheckHostName((string)api) == UriHostNameType.Dns) ApiHost = (string)api;
+                    Current = list.ToArray();
+                    return true;
+                }
+            }
+            catch (Exception) { return false; }
+        }
+    }
+
     static class SpeedTest
     {
         const int PingCount = 20;
@@ -1258,7 +1300,7 @@ namespace SimVoiceBridge
                 for (int i = 0; i < HttpsCount; i++)
                 {
                     double elapsed;
-                    if (Https(new Uri(ScriptSync.DefaultServer).Host, out elapsed)) done.Add(elapsed);
+                    if (Https(NodeList.ApiHost, out elapsed)) done.Add(elapsed);
                 }
                 line = Chinese ? "  HTTPS：" + HttpsCount + " 次成功 " + done.Count + " 次" : "  HTTPS: " + done.Count + " of " + HttpsCount + " succeeded";
                 if (done.Count > 0)
@@ -1267,7 +1309,7 @@ namespace SimVoiceBridge
                 int https;
                 if (done.Count < HttpsCount) https = done.Count >= HttpsCount - 1 && done.Count > 0 ? 1 : 2;
                 else https = done.Average() < 1.5 ? 0 : (done.Average() < 4 ? 1 : 2);
-                output(T("  短信和心跳（" + new Uri(ScriptSync.DefaultServer).Host + "）：", "  SMS and heartbeat (" + new Uri(ScriptSync.DefaultServer).Host + "): ") + Label(https));
+                output(T("  短信和心跳（" + NodeList.ApiHost + "）：", "  SMS and heartbeat (" + NodeList.ApiHost + "): ") + Label(https));
                 worst = Math.Max(worst, https);
             }
             output(T("  结论：", "  Overall: ") + Label(worst));
@@ -1437,9 +1479,24 @@ namespace SimVoiceBridge
             // 线路测速页
             var speedPage = new TabPage(t("线路测速", "Speed Test"));
             var speedServers = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = ports.Width };
-            speedServers.Items.Add(t("全部服务器", "All Servers"));
-            foreach (var server in SpeedServers.All) speedServers.Items.Add(server.Name + "  " + server.Host);
-            speedServers.SelectedIndex = 0;
+            SpeedServer[] shown = null;
+            Action fill = () =>
+            {
+                if (shown == NodeList.Current) return;
+                shown = NodeList.Current;
+                speedServers.Items.Clear();
+                speedServers.Items.Add(t("全部服务器", "All Servers"));
+                foreach (var server in shown) speedServers.Items.Add(server.Name + "  " + server.Host);
+                speedServers.SelectedIndex = 0;
+            };
+            fill();
+            // 每次打开这一页都去主控拿一次最新节点列表（后台拿，拿到就换下拉框）。
+            speedPage.Enter += delegate
+            {
+                var fetch = new Thread(() => { if (NodeList.Refresh() && !IsDisposed) BeginInvoke(fill); });
+                fetch.IsBackground = true;
+                fetch.Start();
+            };
             var speedButton = new Button { AutoSize = true, Text = t("开始测速", "Run Test") };
             var speedBox = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill, BackColor = SystemColors.Window, Font = new Font(FontFamily.GenericMonospace, SystemFonts.MessageBoxFont.Size) };
             var speedTop = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
@@ -1454,7 +1511,7 @@ namespace SimVoiceBridge
             speedButton.Click += delegate
             {
                 int index = speedServers.SelectedIndex;
-                var chosen = index <= 0 ? SpeedServers.All : new[] { SpeedServers.All[index - 1] };
+                var chosen = index <= 0 || shown == null || index > shown.Length ? shown : new[] { shown[index - 1] };
                 speedButton.Enabled = false;
                 speedServers.Enabled = false;
                 speedBox.Clear();
@@ -3041,7 +3098,8 @@ namespace SimVoiceBridge
             if (speedIndex >= 0)
             {
                 string name = speedIndex + 1 < args.Length && !args[speedIndex + 1].StartsWith("-") ? args[speedIndex + 1].ToUpperInvariant() : null;
-                var chosen = SpeedServers.All.Where(x => name == null || x.Name == name).ToArray();
+                NodeList.Refresh();
+                var chosen = NodeList.Current.Where(x => name == null || x.Name == name).ToArray();
                 foreach (var server in chosen)
                 {
                     SpeedTest.Run(server, line => output.WriteLine(line));

@@ -227,6 +227,14 @@ class DeviceAdminTest(unittest.TestCase):
         self.assertEqual(row["quiet_fly"], 0)
         self.assertIsNone(row["ota_state"])
 
+    def test_voice_nodes_for_logged_in_user(self):
+        code, data = self.call("voice/nodes", token=self.user2)
+        self.assertEqual(code, 200)
+        self.assertEqual([n["main"] for n in data["items"] if n["route"] == "us1"], [True])
+        for node in data["items"]:
+            self.assertEqual(set(node), {"route", "name", "host", "main"})
+        self.assertEqual(self.call("voice/nodes", token="bad")[0], 401)
+
     def test_admin_delete_device_removes_row_keeps_owner_history(self):
         message_id = self.add_message()
         self.assertEqual(self.call("admin/devices/%d/delete" % self.device2_id, {}, token=self.user2)[0], 403)

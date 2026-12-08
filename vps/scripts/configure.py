@@ -82,6 +82,7 @@ def site_json(config):
         api_host=config["api"]["host"],
         voice_routes={name: node["host"] for name, node in nodes.items()},
         # 线路显示名：节点自己的域名第一段（主控这台按节点域名 speed_host，如 us.simvoice.top → US）。
+        node_hosts={name: node["speed_host"] for name, node in nodes.items() if node.get("speed_host")},
         route_labels={name: (node.get("speed_host") or node["host"]).split(".")[0].upper() for name, node in nodes.items()},
         # 中转线路（阿里云 Windows 上的 tools/relay（SimVoice 国内节点））：{"cn": {"host": 中转 IP, "node": 背后的节点名}}
         voice_relay=config.get("voice_relay") or {},
