@@ -144,6 +144,8 @@ enum L10n {
         "排队等待设备（10分钟内有效）": "Queued for device (valid 10 min)",
         "设备已领取，等待结果": "Device picked up, awaiting result",
         "已提交运营商 · 未确认送达": "Submitted to carrier · delivery unconfirmed",
+        "已送达": "Delivered",
+        "未送达 · 运营商报告投递失败": "Not delivered · carrier reported failure",
         "结果不确定 · 请核实后再决定重发": "Uncertain · verify before resending",
         "发送失败": "Failed",
         "已过期，未发送": "Expired, not sent",
@@ -629,6 +631,8 @@ extension SMS {
         case "queued": return L("排队等待设备（10分钟内有效）")
         case "dispatching": return L("设备已领取，等待结果")
         case "submitted": return L("已提交运营商 · 未确认送达")
+        case "delivered": return L("已送达")
+        case "undelivered": return L("未送达 · 运营商报告投递失败")
         case "unknown": return L("结果不确定 · 请核实后再决定重发")
         case "failed": return L("发送失败")
         case "expired": return L("已过期，未发送")

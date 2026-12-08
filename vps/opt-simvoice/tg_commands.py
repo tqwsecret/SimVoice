@@ -317,9 +317,9 @@ def report_results(db, root=None):
     for row in rows:
         command = db.execute("SELECT number,body,status,owner_id FROM messages WHERE id=?",
                              (row["id"],)).fetchone()
-        if not command or command["status"] not in ("submitted", "failed", "unknown"):
+        if not command or command["status"] not in ("submitted", "failed", "unknown", "delivered", "undelivered"):
             continue
-        if command["status"] == "submitted":
+        if command["status"] in ("submitted", "delivered"):
             send("📤 已提交运营商发送\n接收号码：" + command["number"] + "\n" + command["body"],
                  command["owner_id"], root)
         else:

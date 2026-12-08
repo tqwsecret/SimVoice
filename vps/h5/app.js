@@ -768,6 +768,8 @@
       queued: "排队等待设备（10分钟内有效）",
       dispatching: "设备已领取，等待结果",
       submitted: "已提交运营商 · 未确认送达",
+      delivered: "已送达",
+      undelivered: "未送达 · 运营商报告投递失败",
       unknown: "结果不确定 · 请核实后再决定重发",
       failed: "发送失败",
       expired: "已过期，未发送",

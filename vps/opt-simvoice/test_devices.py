@@ -1185,6 +1185,25 @@ class DeviceTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT status FROM messages WHERE id=?", ("cmd-002",)).fetchone()["status"],
                              "dispatching")
 
+    def test_delivery_report_marks_message(self):
+        # 板子 2.4.24：结果带每段编号，运营商回执上来后短信变 delivered；板子重报 submitted 不能改回去。
+        with server.connect(self.path) as db:
+            db.execute("INSERT INTO messages(id,direction,number,body,status,created_at,device_id) VALUES(?,?,?,?,?,?,1)",
+                       ("cmd-dr", "outbound", "95533", "88#88", "dispatching", "2026-12-08T00:00:00+00:00"))
+            db.execute("INSERT INTO delivery(id,claimed) VALUES(?,?)", ("cmd-dr", time.time()))
+            db.commit()
+        self.assertEqual(self.call("device/result", {"id": "cmd-dr", "status": "submitted", "refs": [12]},
+                                   token=self.legacy_token)[0], 200)
+        self.assertEqual(self.call("device/report", {"ref": 12, "st": 0, "st_str": "SUCCESS", "phone": "95533"},
+                                   token=self.legacy_token)[0], 200)
+        self.assertEqual(self.call("device/report", {"ref": "x", "st": 0}, token=self.legacy_token)[0], 400)
+        self.assertEqual(self.call("device/result", {"id": "cmd-dr", "status": "submitted", "refs": [12]},
+                                   token=self.legacy_token)[0], 200)
+        with server.connect(self.path) as db:
+            row = db.execute("SELECT status, delivered_at FROM messages WHERE id=?", ("cmd-dr",)).fetchone()
+        self.assertEqual(row["status"], "delivered")
+        self.assertIsNotNone(row["delivered_at"])
+
     # ------------------------------------------------------------ 每设备凭据
     def test_device_token_isolation(self):
         first = self.create_device(name="A")

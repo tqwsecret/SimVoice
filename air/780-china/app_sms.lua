@@ -320,6 +320,13 @@ local function flush_events()
             return false
         end
     end
+    -- 运营商送达报告：很小，随时发（只用来更新 App 里的「已送达」）。
+    for _ = 1, 16 do
+        local slot = oldest_slot("app_rpt_", 16)
+        if not slot then break end
+        local key = "app_rpt_" .. slot
+        if not deliver("report", key, fskv.get(key)) then return false end
+    end
     for _ = 1, 32 do
         if busy() then return true end
         local slot = oldest_slot("app_in_", 32)
@@ -339,7 +346,7 @@ local function report_pending()
     local pending = fskv.get(pending_key)
     if not pending then return true end
     local result = {id=pending.id, status=pending.status=="attempting" and "unknown" or pending.status,
-                    imei=device_imei()}
+                    imei=device_imei(), refs=type(pending.refs)=="table" and pending.refs or nil}
     local response, code = request("result", result)
     if response or code == 400 or code == 404 or code == 409 then
         if not response then fault("RESULT_REJECTED_" .. tostring(code) .. "; dropped stale pending") end
@@ -508,9 +515,9 @@ local function poll_once()
     -- 服务端领出的任务不会重发：先落盘再动 modem。挂起期间若来了电话，等挂断再发。
     if not fskv.set(pending_key, {id=command.id, status="attempting"}) then fault("SEND_JOURNAL_FAILED"); return true end
     while busy() do sys.wait(1000) end
-    local result = transport.send(command.number, command.body)
+    local result, refs = transport.send(command.number, command.body)
     pcall(usb_bridge.record, {k="sms", dir="out", num=command.number, body=command.body, ok=result==true})
-    if not fskv.set(pending_key, {id=command.id, status=result==true and "submitted" or "unknown"}) then
+    if not fskv.set(pending_key, {id=command.id, status=result==true and "submitted" or "unknown", refs=refs}) then
         fault("RESULT_SAVE_FAILED")
     end
     report_pending()
@@ -564,6 +571,22 @@ function M.start()
         enabled=false; fault("CONFIG_INVALID"); return
     end
     started=true; enabled=true
+    -- 运营商送达报告（发送时要了回执）：先落盘再上报，断网也不丢；满了丢最旧的（只是少一个「已送达」）。
+    sys.subscribe("SMS_REPORT", function(msg_ref, status, status_str, phone)
+        if type(msg_ref) ~= "number" or type(status) ~= "number" then return end
+        local slot
+        for i = 1, 16 do if not fskv.get("app_rpt_" .. i) then slot = i; break end end
+        slot = slot or oldest_slot("app_rpt_", 16)
+        local seq = (tonumber(fskv.get("app_rpt_seq") or 0) or 0) + 1
+        fskv.set("app_rpt_seq", seq)
+        info("SMS_REPORT", msg_ref, status, tostring(status_str))
+        if not fskv.set("app_rpt_" .. slot, {seq=seq, imei=device_imei(), ref=math.floor(msg_ref), st=math.floor(status),
+                                            st_str=type(status_str)=="string" and status_str:sub(1, 40) or nil,
+                                            phone=type(phone)=="string" and phone:sub(1, 40) or nil}) then
+            fault("REPORT_PERSIST_FAILED")
+        end
+        sys.publish(EVENT_TOPIC)
+    end)
     sys.subscribe("SIP_STATE_CHANGED", function() sys.taskInit(report_sip_state) end)
     -- 【2026-11-17】线路测速：SIP 新注册上（开机、换网络、换线路）5 秒后自动测一次
     -- 「板子 → 当前网络（电脑或 4G）→ 所选服务器」，结果报给服务器，App 显示绿到红的测速条。

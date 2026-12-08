@@ -18,6 +18,7 @@ import message_trash
 import net_mode
 import notify_channels
 import quiet
+import sms_delivery
 import voice_storage
 import transcription
 import hashlib
@@ -2438,6 +2439,7 @@ def init(path, owner_email=None):
         net_mode.migrate(db)
         # 诊断日志（2.3.0 起）：开关列和日志表。
         device_log.migrate(db)
+        sms_delivery.init_schema(db)
         download_share.migrate(db)
         db.execute("CREATE TABLE IF NOT EXISTS relay (owner_id INTEGER PRIMARY KEY, host TEXT NOT NULL, seen REAL, "
                    "name TEXT, version TEXT)")
@@ -2758,6 +2760,7 @@ def purge_device_trash(path, voice_root, now=None):
 
 def expire(db):
     db.execute("UPDATE messages SET status='unknown' WHERE status='dispatching' AND id IN (SELECT id FROM delivery WHERE claimed < ?)", (time.time()-180,))
+    sms_delivery.prune(db)
     now = time.time()
     # 过期看 expires_at（新行入库时写 now+600）；老行按 created_at 算；计划关机期间会延长到开机后。
     db.execute("UPDATE messages SET status='expired' WHERE status='queued' AND "
@@ -5155,10 +5158,24 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                 # 原先只按 id 查、不校验归属，于是设备 2 能提交设备 1 的短信回执并改它的状态（越权 + 破坏数据）。
                 if row["device_id"] != device:
                     self.reply(403, {"error": "这条命令不属于这台设备"}); return
+                # 送达报告已经先到、把状态推进成 delivered / undelivered：板子重报 submitted 不能把它改回去。
+                if row["status"] in ("delivered", "undelivered") and status == "submitted":
+                    sms_delivery.note_parts(db, device, row["id"], row["number"], data.get("refs"))
+                    db.commit()
+                    self.reply(200, dict(ok=True)); return
                 if row["status"] in ("submitted", "failed") and row["status"] != status:
                     self.reply(409, {"error": "终态不能改变"}); return
                 if row["status"] != status:
                     db.execute("UPDATE messages SET status=? WHERE id=?", (status, row["id"]))
+                # 板子 2.4.24 起带上每段的消息编号，之后靠它把运营商的送达报告对到这条短信。
+                if status == "submitted":
+                    sms_delivery.note_parts(db, device, row["id"], row["number"], data.get("refs"))
+                db.commit()
+                self.reply(200, dict(ok=True))
+            elif self.path == "/v1/device/report":
+                # 运营商的短信送达报告（板子 2.4.24+）。格式不对回 400，板子会丢掉这条继续。
+                if not sms_delivery.store_report(db, device, data):
+                    raise ValueError()
                 db.commit()
                 self.reply(200, dict(ok=True))
             elif self.path == "/v1/device/incoming":
