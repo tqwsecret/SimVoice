@@ -47,6 +47,17 @@ do
     end
 end
 
+-- 【换共享设备密钥 2026-12-08】设备密钥也和 API_URL 一样：fskv 只在首次开机写入，之后永远以 fskv 为准，
+-- 主控换了密钥、升级包带着新密钥也不生效（2.4.21 就这样没换成）。服务器从不改这一项，所以升级包里的值说了算。
+do
+    local saved = fskv.get("cfg_APP_DEVICE_TOKEN")
+    if type(config.APP_DEVICE_TOKEN) == "string" and #config.APP_DEVICE_TOKEN >= 32
+            and saved ~= config.APP_DEVICE_TOKEN then
+        log.info("main", "DEVICE_TOKEN_MIGRATE")
+        fskv.set("cfg_APP_DEVICE_TOKEN", config.APP_DEVICE_TOKEN)
+    end
+end
+
 -- 设备身份以 fskv 为准：首次开机把 config.lua 里的出厂身份写进 fskv，之后服务器重新分配的凭据只改 fskv。
 local IDENTITY_KEYS = {
     "APP_DEVICE_ID", "APP_DEVICE_TOKEN", "APP_API_URL",

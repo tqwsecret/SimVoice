@@ -3,7 +3,7 @@
 -- Luatools 烧录时要在 main.lua 开头读到写死的 PROJECT 和 VERSION（否则报「合并失败」）；
 -- 真正用的 PROJECT 在下面按板型覆盖（远程升级靠它区分 780 和 8000 的升级包）。
 PROJECT = "simvoice_forwarder"
-VERSION = "2.4.20"
+VERSION = "2.4.22"
 
 -- 【业务出口守卫】必须最先安装：早于 sys、config 和任何可能缓存 socket/http 函数的模块（见 net_guard.lua）。
 -- Wi‑Fi / 桥接 / 4G 由 net_manager 选一条当业务出口；4G 按卡策略放行（见 sim_policy.lua）。
@@ -44,6 +44,17 @@ do
             and saved ~= config.APP_API_URL then
         log.info("main", "API_URL_MIGRATE", tostring(saved), config.APP_API_URL)
         fskv.set("cfg_APP_API_URL", config.APP_API_URL)
+    end
+end
+
+-- 【换共享设备密钥 2026-12-08】设备密钥也和 API_URL 一样：fskv 只在首次开机写入，之后永远以 fskv 为准，
+-- 主控换了密钥、升级包带着新密钥也不生效（2.4.21 就这样没换成）。服务器从不改这一项，所以升级包里的值说了算。
+do
+    local saved = fskv.get("cfg_APP_DEVICE_TOKEN")
+    if type(config.APP_DEVICE_TOKEN) == "string" and #config.APP_DEVICE_TOKEN >= 32
+            and saved ~= config.APP_DEVICE_TOKEN then
+        log.info("main", "DEVICE_TOKEN_MIGRATE")
+        fskv.set("cfg_APP_DEVICE_TOKEN", config.APP_DEVICE_TOKEN)
     end
 end
 
