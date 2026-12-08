@@ -349,6 +349,7 @@ struct VoiceHistory: Codable, Identifiable {
         pushIncoming = (number, id, device)
         pushAnswered = false
         prepareSIPForIncoming()
+        refreshStaleCredentials()
         remoteNumber = DialPlan.display(number, mcc: simMCC)
         notice = ""
         CallKitManager.shared.reportIncoming(number: number)
@@ -535,14 +536,8 @@ struct VoiceHistory: Codable, Identifiable {
             try Task.checkCancellation()
             guard !expectedToken.isEmpty,
                   store.token == expectedToken, store.email == expectedEmail else { return }
-            guard let web = reply.web else { throw VoiceError.config }
-            let servers = web.servers?.isEmpty == false ? web.servers! : [WebVoice.Server(host: web.host, ws_path: web.ws_path ?? "/ws")]
-            let value = WebVoice(username: web.username, password: web.password, servers: servers,
-                                 ice: IceSettings(stun: web.stun ?? [], turnUsername: web.turn?.username,
-                                                  turnCredential: web.turn?.credential, turnURLs: web.turn?.urls),
-                                 fetchedAt: Date())
             // 端点号由服务器按账号分配（账号编号 × 10000 + 1），只校验格式和节点是否属于本站。
-            guard value.valid else { throw VoiceError.config }
+            guard let value = Self.webVoice(from: reply) else { throw VoiceError.config }
             try VoiceVault.save(value)
             connect(value)
             // 启用通话成功 = 必然前台：顺手把麦克风权限问掉（见 warmUpMicrophonePermission 注释）。
@@ -550,6 +545,51 @@ struct VoiceHistory: Codable, Identifiable {
         } catch {
             if !configured { notice = "无法启用通话，请先连接短信服务并检查网络" }
         }
+    }
+
+    private static func webVoice(from reply: VoiceAccountReply) -> WebVoice? {
+        guard let web = reply.web else { return nil }
+        let servers = web.servers?.isEmpty == false ? web.servers! : [WebVoice.Server(host: web.host, ws_path: web.ws_path ?? "/ws")]
+        let value = WebVoice(username: web.username, password: web.password, servers: servers,
+                             ice: IceSettings(stun: web.stun ?? [], turnUsername: web.turn?.username,
+                                              turnCredential: web.turn?.credential, turnURLs: web.turn?.urls),
+                             fetchedAt: Date())
+        return value.valid ? value : nil
+    }
+
+    /// 【2026-12-08】TURN 临时密码只有 1 小时。前台每 45 分钟由根视图重领，但来电推送把 App 冷启动 / 从后台唤醒时
+    /// 用的是很久以前存的那份 —— 早就过期，TURN 拒绝，手机和节点之间走不了中转，接通了却听不到声音。
+    /// 所以有电话（推送来电、接听、拨号）时凭据过期就马上重领一次；身份不变只换 TURN，不断开注册。
+    private var iceRefresh: Task<Void, Never>?
+    private func refreshStaleCredentials() {
+        guard credentialsStale, iceRefresh == nil else { return }
+        iceRefresh = Task { [weak self] in
+            defer { self?.iceRefresh = nil }
+            do {
+                let reply: VoiceAccountReply = try await Store.shared.request("voice/account")
+                guard let self, let value = Self.webVoice(from: reply) else { return }
+                if let current = self.credentials, current.sameIdentity(value) {
+                    self.credentials = value
+                    try? VoiceVault.save(value)
+                    CallDebug.log("ice refreshed for call")
+                } else {
+                    CallDebug.log("ice refresh skipped: identity changed")
+                }
+            } catch {
+                CallDebug.log("ice refresh failed \(error)")
+            }
+        }
+    }
+
+    /// 建通话媒体前：凭据过期就重领，最多等 4 秒（领不到就用旧的，至少还能走直连）。
+    private func freshIceForCall() async -> IceSettings? {
+        refreshStaleCredentials()
+        var waited = 0
+        while iceRefresh != nil, waited < 40 {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            waited += 1
+        }
+        return credentials?.ice
     }
 
     private func connect(_ value: WebVoice) {
@@ -694,7 +734,9 @@ struct VoiceHistory: Codable, Identifiable {
             remoteNumber = echo ? "600 · 回声测试" : number
             callText = "正在拨号"
             notice = ""
-            let media = try CallMedia(ice: credentials.ice)
+            let ice = await freshIceForCall() ?? credentials.ice
+            guard hasCall else { return }
+            let media = try CallMedia(ice: ice)
             self.media = media
             let offer = try await media.makeOffer()
             guard self.media === media, hasCall else { media.close(); return }
@@ -715,6 +757,7 @@ struct VoiceHistory: Codable, Identifiable {
     private func incomingCall(_ newCall: SipCall, host: String) -> Bool {
         CallDebug.log("incoming host=\(host) from=\(newCall.remoteUser) hasCall=\(hasCall) call=\(call != nil)")
         if call != nil { return false }
+        refreshStaleCredentials()
         let pending = pushIncoming
         let number = (pending?.number.isEmpty == false) ? (pending?.number ?? "") : DialPlan.stripDevicePrefix(newCall.remoteUser)
         adopt(newCall, displayNumber: DialPlan.display(number, mcc: simMCC), historyNumber: number,
@@ -851,9 +894,10 @@ struct VoiceHistory: Codable, Identifiable {
         operationPending = true
         defer { operationPending = false }
         guard await microphoneAllowed() else { flash("未获麦克风权限"); hangup(); return }
+        let ice = await freshIceForCall() ?? credentials.ice
         guard call === current, current.state == .early else { return }
         do {
-            let media = try CallMedia(ice: credentials.ice)
+            let media = try CallMedia(ice: ice)
             self.media = media
             let sdp = try await media.answer(offer: current.remoteOffer)
             guard call === current, current.state == .early else { media.close(); return }
