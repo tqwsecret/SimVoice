@@ -252,7 +252,9 @@ def import_server(config):
 def speed_servers(config, language):
     """桥接程序测速用的服务器列表：域名第一段大写作标题（user.simvoice.top → USER，和用户在 DNS 里看到的一致，
     不用内部代号 us1/us3），us1 是主控（额外测 HTTPS）。只有域名，没有密钥。"""
-    nodes = [(node["host"].split(".")[0].upper(), node["host"], name == "us1") for name, node in config["nodes"].items()]
+    # speed_host：节点测速用的域名，可和通话 / API 域名不同（主控这台既是主控 user.simvoice.top，又是节点 us.simvoice.top）。
+    nodes = [(node.get("speed_host", node["host"]).split(".")[0].upper(), node.get("speed_host", node["host"]), name == "us1")
+             for name, node in config["nodes"].items()]
     for _, host, _ in nodes:
         if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", host):
             raise SystemExit("节点域名不合法：%s" % host)

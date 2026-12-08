@@ -28,8 +28,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("SimVoice 辅助工具")]
 [assembly: AssemblyProduct("SimVoice 辅助工具")]
 [assembly: AssemblyCompany("SimVoice")]
-[assembly: AssemblyVersion("1.8.2.0")]
-[assembly: AssemblyFileVersion("1.8.2.0")]
+[assembly: AssemblyVersion("1.8.3.0")]
+[assembly: AssemblyFileVersion("1.8.3.0")]
 
 namespace SimVoiceBridge
 {
@@ -1258,7 +1258,7 @@ namespace SimVoiceBridge
                 for (int i = 0; i < HttpsCount; i++)
                 {
                     double elapsed;
-                    if (Https(server.Host, out elapsed)) done.Add(elapsed);
+                    if (Https(new Uri(ScriptSync.DefaultServer).Host, out elapsed)) done.Add(elapsed);
                 }
                 line = Chinese ? "  HTTPS：" + HttpsCount + " 次成功 " + done.Count + " 次" : "  HTTPS: " + done.Count + " of " + HttpsCount + " succeeded";
                 if (done.Count > 0)
@@ -1267,7 +1267,7 @@ namespace SimVoiceBridge
                 int https;
                 if (done.Count < HttpsCount) https = done.Count >= HttpsCount - 1 && done.Count > 0 ? 1 : 2;
                 else https = done.Average() < 1.5 ? 0 : (done.Average() < 4 ? 1 : 2);
-                output(T("  短信和心跳：", "  SMS and heartbeat: ") + Label(https));
+                output(T("  短信和心跳（" + new Uri(ScriptSync.DefaultServer).Host + "）：", "  SMS and heartbeat (" + new Uri(ScriptSync.DefaultServer).Host + "): ") + Label(https));
                 worst = Math.Max(worst, https);
             }
             output(T("  结论：", "  Overall: ") + Label(worst));
