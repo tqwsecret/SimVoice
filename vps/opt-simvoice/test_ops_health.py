@@ -1,4 +1,7 @@
-"""运维巡检的纯逻辑测试，不连数据库、不发 Telegram。"""
+"""运维巡检的测试：纯逻辑 + 只读一次临时数据库，不碰线上库、不发 Telegram。"""
+import os
+import sqlite3
+import tempfile
 import unittest
 
 import ops_health
@@ -47,6 +50,26 @@ class OpsHealthTests(unittest.TestCase):
         self.assertEqual(ops_health.disk_issue(1, 80, "US1 /"), {})
         self.assertIn("disk", ops_health.disk_issue(1, 95, "US1 /"))
         self.assertIn("us2:disk", ops_health.disk_issue(1, 95, "US2 /", "us2:disk"))
+
+    def test_only_bound_devices_are_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "sms.sqlite3")
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE device (id INTEGER PRIMARY KEY, name TEXT, seen REAL, "
+                           "imei TEXT, claimed INTEGER, owner_id INTEGER)")
+                db.execute("CREATE TABLE calls (id TEXT PRIMARY KEY, device_id INTEGER, state TEXT, created_at TEXT)")
+                db.execute("CREATE TABLE call_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, state TEXT, at TEXT)")
+                db.execute("INSERT INTO device VALUES (1,'SIM1',1000,'',1,100)")        # 老设备：没 IMEI 但上过线
+                db.execute("INSERT INTO device VALUES (2,'SIM2',2000,'8600',1,100)")    # 正常绑定
+                db.execute("INSERT INTO device VALUES (3,'SIM3',3000,'8601',0,NULL)")   # 已收回/删除
+                db.execute("INSERT INTO device VALUES (4,'SIM4',0,NULL,1,100)")         # 空占位行
+            original = ops_health.DB_PATH
+            ops_health.DB_PATH = path
+            try:
+                devices, _ = ops_health.load_snapshot()
+            finally:
+                ops_health.DB_PATH = original
+        self.assertEqual([d["id"] for d in devices], [1, 2])
 
     def test_parse_call_time(self):
         value = "2026-11-05T17:36:02.779Z"

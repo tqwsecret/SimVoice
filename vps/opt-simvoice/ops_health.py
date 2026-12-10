@@ -147,7 +147,12 @@ def node_issues(urls=None):
 def load_snapshot():
     with sqlite3.connect(DB_PATH) as db:
         db.row_factory = sqlite3.Row
-        devices = [dict(row) for row in db.execute("SELECT id,name,seen FROM device")]
+        # 只巡检已激活并绑定到账号的板子。设备被收回/删除时只是 claimed=0、owner_id 置空，
+        # 行和 seen 都还在，继续检测会误报「离线」。设备 1 在真机接管前是空占位行
+        # （没有 IMEI 也从没上线过），同样不算板子。
+        devices = [dict(row) for row in db.execute(
+            "SELECT id,name,seen FROM device WHERE claimed=1 AND owner_id IS NOT NULL "
+            "AND (COALESCE(imei,'')<>'' OR COALESCE(seen,0)>0)")]
         call_states = {}
         for device in devices:
             row = db.execute(
