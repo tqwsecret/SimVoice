@@ -111,11 +111,11 @@ func TestTCPTargetFromMaster(t *testing.T) {
 func TestPortproxyParse(t *testing.T) {
 	out := "\r\n侦听 ipv4:                 连接到 ipv4:\r\n\r\n地址            端口        地址            端口\r\n" +
 		"--------------- ----------  --------------- ----------\r\n" +
-		"0.0.0.0         13801       107.174.139.235 18443\r\n" +
-		"123.57.95.219   13801       172.245.61.203  18443\r\n" +
+		"0.0.0.0         13801       198.51.100.7 18443\r\n" +
+		"203.0.113.50   13801       198.51.100.8  18443\r\n" +
 		"0.0.0.0         3389        10.0.0.2        3389\r\n"
 	got := portproxyListenAddrs(out, 13801)
-	if strings.Join(got, ",") != "0.0.0.0,123.57.95.219" {
+	if strings.Join(got, ",") != "0.0.0.0,203.0.113.50" {
 		t.Fatalf("解析 portproxy 不对：%v", got)
 	}
 	if len(portproxyListenAddrs("", 13801)) != 0 {
@@ -124,7 +124,7 @@ func TestPortproxyParse(t *testing.T) {
 }
 
 func TestDirectServerAvoidsCloudflare(t *testing.T) {
-	ips := map[string]string{"simvoice.top": "104.22.49.42", "user.simvoice.top": "107.174.139.235",
+	ips := map[string]string{"simvoice.top": "104.22.49.42", "user.simvoice.top": "198.51.100.7",
 		"cf.example": "172.69.22.20", "own.example": "203.0.113.9"}
 	resolve := func(h string) (net.IP, error) {
 		if ip, ok := ips[h]; ok {

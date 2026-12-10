@@ -67,7 +67,7 @@ doc/                 产品文档.md、HANDOFF.md、私密.md（本机）
 - Air8000W 2.4.20 已发布。`wlan.hostname` 设置后读回是 nil（三种写法都一样），是否生效要机主看路由器设备列表（应显示 `SimVoiceE610`）。不生效就是固件不支持，删掉这段即可。
 - 出厂烧录包里是 2.4.19 的脚本，新板子上线后会自动升到 2.4.20，暂不重打。
 - 7766 的 App 注册香港一直「密码错误」：香港新机的 Asterisk 默认加载了 chan_sip，抢走 /ws。已在 `node_asterisk_setup.sh` 加 `noload => chan_sip.so` 并在香港执行；**还没用真 App 验证**，App 打开后看香港 `/var/log/asterisk/messages.log`。
-- us2（66.63.166.248）已用 `node_remove.py` 删除（主控 nginx 的 /ws-us2 也删了），机器本身由机主在云厂商退掉。**us3 保留**（域名改成 usbakup.simvoice.top；本机 SSH 登不上，公钥不对，它自己的 site_config 没核对过）。
+- us2 已用 `node_remove.py` 删除（主控 nginx 的 /ws-us2 也删了），机器本身由机主在云厂商退掉。**us3 保留**（域名改成 usbakup.simvoice.top；本机 SSH 登不上，公钥不对，它自己的 site_config 没核对过）。
 - 出厂包含共享设备密钥：只用 `vps/scripts/downloads.sh push ... --user <机主邮箱>` 放到机主自己的下载区，**不要放 all/**，也不要进仓库。
 - us3 从本机 SSH 登不上（公钥不对）；如果它是 git 形态，目录调整后它的自动更新会停（运行副本被删）。计划删除 us3，删前问机主。
 - 网店、翻墙等和本项目无关的服务也跑在香港节点上（443 由 nginx 按 SNI 分流），**不要动香港节点上非 SimVoice 的东西**。
