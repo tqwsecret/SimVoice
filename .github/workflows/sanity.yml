@@ -20,3 +20,5 @@ jobs:
             echo "check $f"
             bash -n "$f"
           done
+      - name: 服务端单元测试
+        run: python -m unittest discover -s vps/opt-simvoice

@@ -27,7 +27,8 @@ SimVoice 把合宙 4G 板子上的 SIM 卡变成私有短信 / 通话网关：�
 
 ```text
 air/8000-china/      Air8000W 脚本（唯一在维护的板型）；config.lua 生成、不进仓库
-air/780-*/           Air780 最后稳定版（2.4.18），冻结：不改、不发升级包；现有 780 板子继续用
+air/780-china/       国内 780（SIM1436 用），2.4.24，跟 8000-china 的短信改动一起更新
+air/780-canada*/     加拿大 780 两套，停在 2.4.18：代码随短信修复一起改了，但没发升级包（没有在用的板子）
 air/*.soc            底层固件和两个出厂包（本机，gitignore）：Air8000W-出厂烧录.soc（通用，无 Wi‑Fi）、Air8000W-出厂烧录-<家里 Wi‑Fi 名>.soc（机主家里，预置 Wi‑Fi；make_generic_flash.py --wifi-ssid）
 app/ios/             iOS App
 tools/bridge/        辅助工具（Python 核心 + Windows C# / macOS Swift / 群晖 / 飞牛打包）
@@ -67,7 +68,6 @@ doc/                 产品文档.md、HANDOFF.md、私密.md（本机）
 - 出厂烧录包里是 2.4.19 的脚本，新板子上线后会自动升到 2.4.20，暂不重打。
 - 7766 的 App 注册香港一直「密码错误」：香港新机的 Asterisk 默认加载了 chan_sip，抢走 /ws。已在 `node_asterisk_setup.sh` 加 `noload => chan_sip.so` 并在香港执行；**还没用真 App 验证**，App 打开后看香港 `/var/log/asterisk/messages.log`。
 - us2（66.63.166.248）已用 `node_remove.py` 删除（主控 nginx 的 /ws-us2 也删了），机器本身由机主在云厂商退掉。**us3 保留**（域名改成 usbakup.simvoice.top；本机 SSH 登不上，公钥不对，它自己的 site_config 没核对过）。
-- `configure.py render` 现在会报 `ports.us2_ws_tunnel` 不存在：删 us2 时没删 `vps/etc-asterisk/simvoice-web-us2.conf.tmpl` 和 `vps/nginx/site.conf.tmpl` 里的 /ws-us2 段。要用 render 前先清掉。
 - 出厂包含共享设备密钥：只用 `vps/scripts/downloads.sh push ... --user <机主邮箱>` 放到机主自己的下载区，**不要放 all/**，也不要进仓库。
 - us3 从本机 SSH 登不上（公钥不对）；如果它是 git 形态，目录调整后它的自动更新会停（运行副本被删）。计划删除 us3，删前问机主。
 - 网店、翻墙等和本项目无关的服务也跑在香港节点上（443 由 nginx 按 SNI 分流），**不要动香港节点上非 SimVoice 的东西**。

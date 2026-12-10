@@ -71,19 +71,6 @@ location ^~ /v1/ {
         access_log off;
     }
 
-    # US2 语音节点：通过本机 SSH 隧道（127.0.0.1:{{ports.us2_ws_tunnel}}）转给 US2 的 Asterisk WS。
-    location = /ws-us2 {
-        proxy_pass http://127.0.0.1:{{ports.us2_ws_tunnel}}/ws;
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_read_timeout 3600s;
-        proxy_send_timeout 3600s;
-        proxy_buffering off;
-        access_log off;
-    }
-
     # 香港（hk）语音节点：通过本机 SSH 隧道（127.0.0.1:{{ports.hk_ws_tunnel}}）转给 香港的 Asterisk WS。
     location = /ws-hk {
         proxy_pass http://127.0.0.1:{{ports.hk_ws_tunnel}}/ws;

@@ -39,7 +39,8 @@ iPhone App / 网页 ── HTTPS 443 ── 主控 API ──┘        （国�
 
 ```text
 air/8000-china/   Air8000W 板子脚本（唯一在维护的板型）
-air/780-*/        Air780 最后稳定版脚本（冻结，不再更新）
+air/780-china/    国内 780 脚本（2.4.24，SIM1436 在用）
+air/780-canada*/  加拿大 780 两套（停在 2.4.18，没有在用的板子）
 app/ios/          iOS App（Xcode 工程）
 tools/bridge/     辅助工具：板子插 USB 借电脑上网、看日志、配 Wi‑Fi（Windows / macOS / 群晖 / 飞牛 / Linux）
 tools/relay/      中转程序（目前 Windows，以后加 Linux）
@@ -386,7 +387,7 @@ for f in vps/scripts/lua_tests/test_*.lua; do lua5.3 "$f"; done
 ## 参与贡献
 
 - 代码注释和提交说明用中文；变量名、协议字段用英文。服务端尽量只用 Python 标准库。
-- 只改 `air/8000-china`；`air/780-*` 已冻结。
+- 主要改 `air/8000-china`；`air/780-china` 有在用的板子（SIM1436），短信相关改动要同步过去。
 - 不要提交真实域名、IP、设备凭据、Wi‑Fi 密码、手机号、IMEI 或任何密钥。提交前跑一遍上面的测试。
 - 一个 Pull Request 只做一件事，写清背景、改动和验证方式。提交即表示同意以 AGPL-3.0 发布。
 

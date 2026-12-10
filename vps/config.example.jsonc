@@ -27,22 +27,15 @@
     "sip": 5080,
     "stun": 3478,
     "asterisk_ws": 8088,
-    "us2_ws_tunnel": 18088,
     "hk_ws_tunnel": 18089
   },
-  // us1 是主控，其余（us2、hk…）是语音节点；第一个必须是 us1
+  // us1 是主控，其余（hk…）是语音节点；第一个必须是 us1
   "nodes": {
     "us1": {
       "host": "voip.example.test",
       "public_ip": "198.51.100.10",
       "ssh": "root@voip.example.test",
       "ws_path": "/ws"
-    },
-    "us2": {
-      "host": "node2.example.test",
-      "public_ip": "198.51.100.20",
-      "ssh": "root@node2.example.test",
-      "ws_path": "/ws-us2"
     },
     "hk": {
       "host": "node3.example.test",

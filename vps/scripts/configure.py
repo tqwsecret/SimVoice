@@ -25,7 +25,6 @@ TEMPLATES = {
     "vps/etc-asterisk/http.conf.tmpl": "vps/etc-asterisk/http.conf",
     "vps/etc-asterisk/rtp.conf.tmpl": "vps/etc-asterisk/rtp.conf",
     "vps/etc-asterisk/simvoice-web.conf.tmpl": "vps/etc-asterisk/simvoice-web.conf",
-    "vps/etc-asterisk/simvoice-web-us2.conf.tmpl": "vps/etc-asterisk/simvoice-web-us2.conf",
     "vps/etc-asterisk/simvoice-web-hk.conf.tmpl": "vps/etc-asterisk/simvoice-web-hk.conf",
     "vps/nginx/site.conf.tmpl": "vps/nginx/site.conf",
     "app/ios/ExportOptions.plist.tmpl": "app/ExportOptions.plist",
