@@ -361,6 +361,17 @@ fi
 systemctl enable --now simvoice >/dev/null
 sleep 3
 
+# 运维巡检（每 5 分钟查板子离线、服务、磁盘；配了 /etc/simvoice-telegram.env 才发告警，没配只写日志）。
+# 仓库里的 unit 按扁平部署写的 /opt/simvoice，这里换成 git 形态的实际目录。
+if [ -f "$APP_DIR/vps/systemd/simvoice-ops-health.service" ]; then
+  sed "s|/opt/simvoice/ops_health.py|$OPT_SIMVOICE/ops_health.py|; s|^WorkingDirectory=/opt/simvoice\$|WorkingDirectory=$OPT_SIMVOICE|" \
+    "$APP_DIR/vps/systemd/simvoice-ops-health.service" > /etc/systemd/system/simvoice-ops-health.service
+  cp "$APP_DIR/vps/systemd/simvoice-ops-health.timer" /etc/systemd/system/simvoice-ops-health.timer
+  systemctl daemon-reload
+  systemctl enable --now simvoice-ops-health.timer >/dev/null 2>&1 \
+    && ok "运维巡检已启用（每 5 分钟）" || warn "运维巡检启用失败，稍后可手动 systemctl enable --now simvoice-ops-health.timer"
+fi
+
 # ---- 9. 自动更新（开机先更新 + 每 10 分钟同步）----
 info "[9/9] 安装自动更新（开机更新 + 每 10 分钟 + 自动重启）"
 if [ -f "$APP_DIR/vps/scripts/install_update_timer.sh" ]; then

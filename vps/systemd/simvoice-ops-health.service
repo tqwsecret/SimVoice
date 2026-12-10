@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=oneshot
 User=root
 WorkingDirectory=/opt/simvoice
-EnvironmentFile=/etc/simvoice-telegram.env
+EnvironmentFile=-/etc/simvoice-telegram.env
 EnvironmentFile=-/etc/simvoice.env
 Environment=PYTHONUNBUFFERED=1
 ExecStart=/usr/bin/python3 /opt/simvoice/ops_health.py
