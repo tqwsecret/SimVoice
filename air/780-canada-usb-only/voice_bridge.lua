@@ -218,7 +218,14 @@ local function normalize_number(number)
     -- 其它国家的 SIM 完全不受影响（+1 等仍原样拨出）。
     if mcc == "460" then
         local national = number:match("^%+86(%d+)$")
-        if national then number = national end
+        if national then
+            -- 固话：E.164 里去掉了长途区号的 0（+86 21 6179 1000），国内拨要补回 0，否则拨成 2161791000 打不通。
+            -- 手机号 1xx、短服务号、400 / 800 号码都不加 0。
+            if national:match("^[2-9]") and #national >= 9 and not national:match("^[48]00") then
+                national = "0" .. national
+            end
+            number = national
+        end
     end
     return number
 end
