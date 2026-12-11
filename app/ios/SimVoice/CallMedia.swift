@@ -45,10 +45,15 @@ final class CallMedia: NSObject, RTCPeerConnectionDelegate {
         session.isAudioEnabled = false
     }
 
+    /// 通话音频会话当前是否已激活（CallKit didActivate 或 App 自己打开）。
+    static private(set) var audioActive = false
+
     /// CallKit 激活/释放音频会话时调用。
     static func audioSession(activated: Bool, _ session: AVAudioSession) {
         _ = factory
         let rtc = RTCAudioSession.sharedInstance()
+        audioActive = activated
+        CallDebug.log("audio \(activated ? "activated" : "deactivated") by callkit category=\(session.category.rawValue)")
         if activated {
             rtc.audioSessionDidActivate(session)
             rtc.isAudioEnabled = true
@@ -66,13 +71,15 @@ final class CallMedia: NSObject, RTCPeerConnectionDelegate {
         do {
             try rtc.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP])
             try rtc.setActive(true)
-        } catch {}
+            audioActive = true
+        } catch { CallDebug.log("audio self-activate failed \(error)") }
         rtc.unlockForConfiguration()
         rtc.isAudioEnabled = true
     }
 
     static func disableAudio() {
         RTCAudioSession.sharedInstance().isAudioEnabled = false
+        audioActive = false
     }
 
     private let pc: RTCPeerConnection
@@ -138,6 +145,9 @@ final class CallMedia: NSObject, RTCPeerConnectionDelegate {
             }
         }
         try await setLocal(answer)
+        let direction = answer.sdp.split(whereSeparator: \.isNewline)
+            .first { ["a=sendrecv", "a=recvonly", "a=sendonly", "a=inactive"].contains(String($0)) } ?? "?"
+        CallDebug.log("answer sdp direction=\(direction) senders=\(pc.senders.count) track=\(sender?.track != nil)")
         return await gatheredSDP()
     }
 
@@ -198,6 +208,7 @@ final class CallMedia: NSObject, RTCPeerConnectionDelegate {
     func peerConnection(_ peerConnection: RTCPeerConnection, didRemove stream: RTCMediaStream) {}
     func peerConnectionShouldNegotiate(_ peerConnection: RTCPeerConnection) {}
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceConnectionState) {
+        CallDebug.log("ice state \(newState.rawValue) audioActive=\(Self.audioActive) enabled=\(RTCAudioSession.sharedInstance().isAudioEnabled)")
         onIceState?(newState)
     }
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceGatheringState) {

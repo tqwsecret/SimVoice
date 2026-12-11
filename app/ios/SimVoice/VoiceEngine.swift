@@ -820,8 +820,21 @@ struct VoiceHistory: Codable, Identifiable {
         guard hasCall, !answered || callStartedAt == nil else { return }
         answered = true; callText = "通话中"
         notice = ""
+        let rtc = RTCAudioSession.sharedInstance()
+        CallDebug.log("connected incoming=\(incoming) callKitAudio=\(callKitAudio) audioActive=\(CallMedia.audioActive) enabled=\(rtc.isAudioEnabled) category=\(AVAudioSession.sharedInstance().category.rawValue)")
         if !callKitAudio {
             CallMedia.enableAudioWithoutCallKit()
+        } else if !CallMedia.audioActive {
+            // 【2026-12-12】接来电时 CallKit 有时不回 didActivate（实测：DTLS 已通、手机一个语音包都没发、
+            // 对方声音也放不出来）。等 1.5 秒还没激活就自己把音频打开，别让这通电话一直无声。
+            let current = call
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard let self, self.call === current, self.hasCall, !CallMedia.audioActive else { return }
+                CallDebug.log("callkit never activated audio; enabling ourselves")
+                CallMedia.enableAudioWithoutCallKit()
+                self.reapplySpeakerChoice()
+            }
         }
         CallKitManager.shared.reportConnected()
         if record?.connected == nil {
