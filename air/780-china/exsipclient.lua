@@ -275,6 +275,7 @@ end
 
 local normalize_codec_list = proto.normalize_codec_list
 local build_sdp = proto.build_sdp
+local DTLS_OFFER = false
 local parse_sdp = proto.parse_sdp
 
 -- 构造通用 SIP 响应，用于 100/180/200/4xx/5xx 等请求应答场景。
@@ -401,7 +402,7 @@ end
 -- 媒体真正启动要等对端 200 OK 携带 SDP answer 后再进行。
 local function build_invite(state, dialog, auth)
     local uri = dialog.remote_uri
-    local sdp = dialog.local_sdp or build_sdp(state, "sendrecv")
+    local sdp = dialog.local_sdp or build_sdp(state, "sendrecv", dialog)
     dialog.local_sdp = sdp
 
     dialog.invite_branch = dialog.invite_branch or gen_token("br")
@@ -615,6 +616,8 @@ local function sip_task(opts)
             local_rtp_port = tonumber(opts.rtp_port) or 40000,
             codecs = normalize_codec_list(opts.codecs or {"PCMU", "PCMA"}),
             ptime = tonumber(opts.ptime) or 20,
+            -- 自己发 offer（有人打进来）时要不要加密：主控按板子能力和节点配置下发（set_dtls_offer）。
+            dtls_offer = DTLS_OFFER,
             active = false,
             session = nil
         }
@@ -645,7 +648,8 @@ local function sip_task(opts)
                    tostring(current.codec or "") == tostring(next_session.codec or "") and
                    tonumber(current.ptime or 0) == tonumber(next_session.ptime or 0) and
                    tonumber(current.local_rtp_port or 0) == tonumber(next_session.local_rtp_port or 0) and
-                   tostring(current.remote_direction or "") == tostring(next_session.remote_direction or "")
+                   tostring(current.remote_direction or "") == tostring(next_session.remote_direction or "") and
+                   current.security == next_session.security
     end
 
     -- 当本地 SDP 和远端 SDP 都齐备后，整理出媒体会话描述并通知上层。
@@ -678,6 +682,36 @@ local function sip_task(opts)
         end
         -- 添加 SIP 层锁定的网卡适配器，确保媒体和 SIP 使用同一个网卡
         session.adapter = state.locked_adapter
+        -- 语音加密：本地发的和对方回的 SDP 都是 DTLS-SRTP 才加密；只一边加密就是协商错了，按明文走并记一笔。
+        local local_secure = dialog.local_sdp:find(proto.SECURE_TRANSPORT, 1, true) ~= nil
+        local remote = dialog.remote_sdp
+        if local_secure and remote.secure then
+            local sec = state.media.sec
+            -- 我们发 actpass：对方 active → 我们 passive；对方 passive（或没写）→ 我们 active。
+            -- 我们应答时角色在生成 SDP 时已定（dialog.dtls_setup）。
+            local role = dialog.dtls_setup
+            if role == "actpass" or not role then
+                role = (remote.setup == "active") and "passive" or "active"
+            end
+            if sec and sec.call_id == dialog.call_id then
+                if not (sec.remote and sec.remote_fp == remote.fingerprint and sec.role == role) then
+                    local ok, handle, err = pcall(voip.securitySetRemote, sec.handle,
+                        {mode = "dtls-srtp", hash = "sha-256", role = role, fingerprint = remote.fingerprint})
+                    if ok and handle then
+                        sec.remote, sec.remote_fp, sec.role = handle, remote.fingerprint, role
+                    else
+                        log.warn("sip", "dtls remote failed", tostring(handle), tostring(err))
+                    end
+                end
+                session.security = sec.remote
+                session.secure_role = role
+            end
+            if not session.security then
+                log.warn("sip", "dtls negotiated but no security handle")
+            end
+        elseif local_secure ~= (remote.secure == true) then
+            log.warn("sip", "dtls mismatch local", tostring(local_secure), "remote", tostring(remote.secure))
+        end
         -- 某些设备会在通话建立后发 re-INVITE/重复 ACK；媒体未变化时不再重复通知上层。
         if state.media.active and same_media_session(state.media.session, session) then
             state.media.session = session
@@ -775,7 +809,7 @@ local function sip_task(opts)
             return
         end
 
-        local body = dialog.local_sdp or build_sdp(state, "sendrecv")
+        local body = dialog.local_sdp or build_sdp(state, "sendrecv", dialog)
         dialog.local_sdp = body
         local code = state.early_media_response == 180 and 180 or 183
         local reason = (code == 180) and "Ringing" or "Session Progress"
@@ -1073,8 +1107,9 @@ local function sip_task(opts)
             auth_tried = 0,
             established = false,
             cseq = 1,
-            local_sdp = build_sdp(state, "sendrecv")
         }
+        -- 要先有 call_id 才能生成带加密指纹的 SDP。
+        dialog.local_sdp = build_sdp(state, "sendrecv", dialog)
         state.dialog = dialog
         log.info("sip", "setting call timeout", state.call_timeout, "seconds")
         dialog.timeout_timer = sys.timerStart(on_call_timeout, state.call_timeout * 1000)
@@ -1102,7 +1137,7 @@ local function sip_task(opts)
         end
 
         -- 来电接听时，本端在 200 OK 中带回自己的 SDP answer。
-        local body = dialog.local_sdp or build_sdp(state, "sendrecv")
+        local body = dialog.local_sdp or build_sdp(state, "sendrecv", dialog)
         dialog.local_sdp = body
         dialog.final_response_sent = true
         local resp = build_response(state, copy_incoming_headers(inv, dialog), 200, "OK", nil, body)
@@ -1546,7 +1581,7 @@ local function sip_task(opts)
                     -- 同 CSeq 的 INVITE 视为 UDP 重传：已最终应答则重发 200，
                     -- 仅发过早期媒体时重发 183，不能把 early media 误推进为接听。
                     if not dialog.established and invite_cseq == dialog.invite_cseq then
-                        local resp_body = dialog.local_sdp or build_sdp(state, "sendrecv")
+                        local resp_body = dialog.local_sdp or build_sdp(state, "sendrecv", dialog)
                         dialog.local_sdp = resp_body
                         if dialog.final_response_sent then
                             net_send_on(netc, build_response(state, resp_headers, 200, "OK", nil, resp_body))
@@ -1562,7 +1597,7 @@ local function sip_task(opts)
                     local req_to_tag = header_tag_value(req_headers["to"])
                     -- 已建立来电对话内的 INVITE 按 re-INVITE 处理，不再抛成新的 incoming。
                     if dialog.established and dialog_to_tag and req_to_tag == dialog_to_tag then
-                        local resp_body = build_sdp(state, "sendrecv")
+                        local resp_body = build_sdp(state, "sendrecv", dialog)
                         dialog.local_sdp = resp_body
                         dialog.remote_uri = req_uri or dialog.remote_uri
                         dialog.remote_ip = rip or dialog.remote_ip
@@ -2451,6 +2486,18 @@ end
 
 --- SIP 信令当前走的网卡（通话中是建立通话时锁定的那张）。exsip 启动语音媒体时用它，
 -- 保证 RTP 和信令走同一张网卡：USB 桥接时都走电脑，4G 时都走 4G（2026-11-17 修：以前媒体固定走 4G）。
+-- 主控心跳下发的加密开关。跨重启 / 重新注册保留（模块级变量），只影响之后的新呼叫。
+function M.set_dtls_offer(flag)
+    flag = flag == true and proto.dtls_capable()
+    if DTLS_OFFER ~= flag then log.info("sip", "dtls offer", tostring(flag)) end
+    DTLS_OFFER = flag
+    if g_state and g_state.media then g_state.media.dtls_offer = flag end
+end
+
+function M.dtls_capable()
+    return proto.dtls_capable()
+end
+
 function M.adapter()
     if not g_state then return nil end
     if g_state.dialog or g_state.incoming_invite then

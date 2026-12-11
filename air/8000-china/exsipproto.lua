@@ -556,6 +556,65 @@ function M.build_media_session(params)
     }
 end
 
+-- ---------------------------------------------------------------- 语音加密（DTLS-SRTP，2026-12-12）
+-- 密钥在语音通道里用 DTLS 握手协商，SDP 里只带证书指纹：信令被旁听也拿不到密钥。
+-- 只有固件带 SRTP（voip.securityCreate 存在，Air8000）才用；780 固件没有，永远明文。
+M.SECURE_TRANSPORT = "UDP/TLS/RTP/SAVP"
+local dtls_identity
+
+function M.dtls_capable()
+    return type(voip) == "table" and type(voip.securityCreate) == "function"
+        and type(voip.securitySetRemote) == "function" and type(voip.securityInfo) == "function"
+end
+
+-- 每通电话一份本地 DTLS 句柄（证书整机复用）；同一 call_id 重发 SDP 时沿用。
+function M.local_security(state, call_id)
+    local media = state.media or {}
+    state.media = media
+    local sec = media.sec
+    if sec and sec.call_id == call_id then return sec end
+    media.sec = nil
+    if not M.dtls_capable() then return nil end
+    if not dtls_identity and type(voip.securityIdentity) == "function" then
+        local ok, identity = pcall(voip.securityIdentity)
+        if ok and identity then dtls_identity = identity end
+    end
+    local ok, handle, err = pcall(voip.securityCreate, "dtls-srtp", dtls_identity)
+    if not ok or not handle then
+        log_info("sec", "create failed", tostring(handle), tostring(err))
+        return nil
+    end
+    local ok2, info = pcall(voip.securityInfo, handle)
+    if not ok2 or type(info) ~= "table" or type(info.fingerprint) ~= "string" then
+        log_info("sec", "info failed")
+        return nil
+    end
+    sec = { call_id = call_id, handle = handle, fingerprint = info.fingerprint:upper() }
+    media.sec = sec
+    return sec
+end
+
+-- 这份 SDP 要不要加密：应答时照对方 offer（对方带指纹才加密）；自己发 offer 时看主控下发的开关。
+-- 返回 sec（本地句柄）和 a=setup 的值；不加密返回 nil。
+local function sdp_security(state, dialog)
+    local remote = dialog and dialog.remote_sdp
+    local answering = dialog and dialog.direction == "in" and remote ~= nil
+    local secure
+    if answering then
+        secure = remote.secure == true
+    else
+        secure = state.media and state.media.dtls_offer == true
+    end
+    if not secure or not dialog or not dialog.call_id then return nil end
+    local sec = M.local_security(state, dialog.call_id)
+    if not sec then return nil end
+    if answering then
+        -- 对方 actpass / passive → 我们当 DTLS 客户端（active）；对方 active → 我们 passive。
+        return sec, (remote.setup == "active") and "passive" or "active"
+    end
+    return sec, "actpass"
+end
+
 --[[
 构造本地 SDP 描述。
 @api exsipproto.build_sdp(state, direction)
@@ -563,8 +622,9 @@ end
 @string direction 媒体方向，例如 sendrecv、sendonly、recvonly
 @return string SDP 字符串
 ]]
-function M.build_sdp(state, direction)
+function M.build_sdp(state, direction, dialog)
     local ip = state.local_ip or "0.0.0.0"
+    local sec, setup = sdp_security(state, dialog)
     log_info("test ip", ip)
     local media = state.media or {}
     local rtp_port = tonumber(media.local_rtp_port) or 0
@@ -588,7 +648,8 @@ function M.build_sdp(state, direction)
     sdp[#sdp + 1] = "s=LuatOS\r\n"
     sdp[#sdp + 1] = string.format("c=IN IP4 %s\r\n", ip)
     sdp[#sdp + 1] = "t=0 0\r\n"
-    sdp[#sdp + 1] = string.format("m=audio %d RTP/AVP %s\r\n", rtp_port, table.concat(payloads, " "))
+    sdp[#sdp + 1] = string.format("m=audio %d %s %s\r\n", rtp_port, sec and M.SECURE_TRANSPORT or "RTP/AVP",
+        table.concat(payloads, " "))
     for _, pt in ipairs(payloads) do
         if pt == 0 then
             sdp[#sdp + 1] = "a=rtpmap:0 PCMU/8000\r\n"
@@ -598,6 +659,11 @@ function M.build_sdp(state, direction)
     end
     sdp[#sdp + 1] = string.format("a=ptime:%d\r\n", ptime)
     sdp[#sdp + 1] = string.format("a=%s\r\n", direction or "sendrecv")
+    if sec then
+        sdp[#sdp + 1] = string.format("a=setup:%s\r\n", setup)
+        sdp[#sdp + 1] = string.format("a=fingerprint:sha-256 %s\r\n", sec.fingerprint)
+        if dialog then dialog.dtls_setup = setup end
+    end
     return table.concat(sdp)
 end
 
@@ -625,9 +691,10 @@ function M.parse_sdp(sdp)
             out.conn_ip = c_ip
         end
 
-        local m_port, m_payloads = line:match("^m=audio%s+(%d+)%s+RTP/%u+%s+(.+)$")
+        local m_port, m_proto, m_payloads = line:match("^m=audio%s+(%d+)%s+([%u/]+)%s+(.+)$")
         if m_port then
             out.audio_port = tonumber(m_port)
+            out.transport = m_proto
             for pt in tostring(m_payloads):gmatch("(%d+)") do
                 local ptn = tonumber(pt)
                 out.payloads[#out.payloads + 1] = ptn
@@ -644,6 +711,16 @@ function M.parse_sdp(sdp)
             if c then
                 out.codecs[#out.codecs + 1] = c
             end
+        end
+
+        local fp_hash, fp_value = line:match("^a=fingerprint:(%S+)%s+([%x:]+)")
+        if fp_hash then
+            out.fingerprint_hash = fp_hash:lower()
+            out.fingerprint = fp_value:upper()
+        end
+        local setup = line:match("^a=setup:(%a+)")
+        if setup then
+            out.setup = setup:lower()
         end
 
         local ptime = line:match("^a=ptime:(%d+)")
@@ -663,6 +740,9 @@ function M.parse_sdp(sdp)
     end
 
     out.codecs = M.normalize_codec_list(out.codecs)
+    -- 对方要求 DTLS-SRTP：传输是 UDP/TLS/RTP/SAVP（或 RTP/SAVP）并带 sha-256 指纹。
+    out.secure = out.transport ~= nil and out.transport:find("SAVP", 1, true) ~= nil
+        and out.fingerprint ~= nil and out.fingerprint_hash == "sha-256"
 
     return out
 end

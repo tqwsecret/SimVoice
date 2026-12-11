@@ -45,6 +45,8 @@ def voice_endpoints(policy, conf_dir=ASTERISK):
     apps = set(policy.get('endpoints') or {}) - web
     # 走中转线路（阿里云）的网关：节点在 SDP 里报中转 IP，板子的语音先到中转机再转来。
     relays = policy.get('relay_endpoints') or {}
+    # 语音加密（DTLS-SRTP）的网关：板子报了能力、主控判定要开（server.dtls_on）。
+    dtls = set(policy.get('dtls_endpoints') or [])
     result = dict(gateways=[], apps=[], web=[])
     for section in sections:
         name = section['_name']
@@ -58,6 +60,8 @@ def voice_endpoints(policy, conf_dir=ASTERISK):
                     dtmf_mode=section.get('dtmf_mode', 'rfc4733'))
         if kind == 'gateways' and relays.get(name):
             item['media_address'] = relays[name]
+        if kind == 'gateways' and name in dtls:
+            item['dtls'] = True
         result[kind].append(item)
     return result
 

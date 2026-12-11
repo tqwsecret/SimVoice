@@ -589,6 +589,20 @@ function M.init()
 end
 
 -- 空闲时只重建 SIP 会话，不重启 modem/PCM 后端、不重新获取蜂窝出口。
+-- 语音加密（DTLS-SRTP）：固件带不带（心跳上报给主控）、主控下发的开关（只管本机发起的 offer）。
+function M.media_sec()
+    local ok, exsip_mod = pcall(require, "exsip")
+    if ok and exsip_mod and type(exsip_mod.dtls_capable) == "function" and exsip_mod.dtls_capable() then
+        return "dtls"
+    end
+    return "none"
+end
+
+function M.set_dtls_offer(flag)
+    local ok, exsip_mod = pcall(require, "exsip")
+    if ok and exsip_mod and type(exsip_mod.set_dtls_offer) == "function" then exsip_mod.set_dtls_offer(flag == true) end
+end
+
 function M.switch_server(host)
     if switching_server or watchdog_running or recovery_busy() then return false end
     switching_server = true

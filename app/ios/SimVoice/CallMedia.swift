@@ -186,6 +186,35 @@ final class CallMedia: NSObject, RTCPeerConnectionDelegate {
 
     // MARK: 控制
 
+    /// 本机已发出的语音包数（outbound-rtp packetsSent）。取不到返回 nil。
+    func packetsSent() async -> Int? {
+        await withCheckedContinuation { (c: CheckedContinuation<Int?, Never>) in
+            pc.statistics { report in
+                var total: Int?
+                for stats in report.statistics.values where stats.type == "outbound-rtp" {
+                    if let value = stats.values["packetsSent"] as? NSNumber { total = (total ?? 0) + value.intValue }
+                }
+                c.resume(returning: total)
+            }
+        }
+    }
+
+    /// 本地音频引擎卡住（连接正常但不录也不放）时重启：只把 WebRTC 的音频单元关掉再打开，
+    /// 不碰 ICE / DTLS / SIP，通话不会断。
+    static func restartAudio() async {
+        let rtc = RTCAudioSession.sharedInstance()
+        rtc.isAudioEnabled = false
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        if !audioActive {
+            rtc.lockForConfiguration()
+            try? rtc.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP])
+            try? rtc.setActive(true)
+            rtc.unlockForConfiguration()
+            audioActive = true
+        }
+        rtc.isAudioEnabled = true
+    }
+
     var muted: Bool {
         get { !(audioTrack?.isEnabled ?? true) }
         set { audioTrack?.isEnabled = !newValue }

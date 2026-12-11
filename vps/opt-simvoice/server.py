@@ -848,6 +848,33 @@ def parse_wifi_config(data):
     return ssid, password
 
 
+def dtls_on(row):
+    """这台网关的语音要不要走 DTLS-SRTP 加密：板子报了能力、开关没关、所选节点不是主控本机（主控的 Asterisk 没配加密）。
+    板子和节点必须同时按这个结果配置，否则节点发来的加密 offer 板子答不上，通话无声。"""
+    try:
+        cap, want, server, endpoint = row["media_sec"], row["media_dtls"], row["sip_server"], row["sip_endpoint"]
+    except (IndexError, KeyError):
+        return False
+    return cap == "dtls" and want != 0 and bool(endpoint) and voice_route_of(server) != "us1"
+
+
+def dtls_endpoints(db):
+    return sorted(row["sip_endpoint"] for row in db.execute(
+        "SELECT media_sec, media_dtls, sip_server, sip_endpoint FROM device WHERE media_sec='dtls'") if dtls_on(row))
+
+
+def store_media_sec(db, device, data):
+    """板子上报的加密能力；变了返回 True（要重写节点策略）。老板子不报，保持 NULL。"""
+    value = data.get("media_sec")
+    if value not in ("dtls", "none"):
+        return False
+    row = db.execute("SELECT media_sec FROM device WHERE id=?", (device,)).fetchone()
+    if not row or row["media_sec"] == value:
+        return False
+    db.execute("UPDATE device SET media_sec=? WHERE id=?", (value, device))
+    return True
+
+
 def store_device_hardware(db, device, data):
     """保存设备上报的硬件信息；不合法的值直接忽略，不影响心跳。"""
     if data.get("sim_type") in SIM_TYPES:
@@ -1350,7 +1377,7 @@ def _policy_data(db, admin_id=1):
         owner_log = {}
     return dict(version=1, admin=int(admin_id), accounts=accounts, devices=devices,
                 device_endpoints=device_endpoints, endpoints=endpoints, web_endpoints=web_endpoints,
-                relay_endpoints=relay_endpoints(db),
+                relay_endpoints=relay_endpoints(db), dtls_endpoints=dtls_endpoints(db),
                 push_tokens=push_tokens, owner_log=owner_log)
 
 def policy_snapshot(db, admin_id=1):
@@ -2460,7 +2487,9 @@ def init(path, owner_email=None):
                              # 经阿里云中转（北京）开关，和切换判定时的原值。
                              ("voice_relay", "INTEGER"), ("relay_prev", "INTEGER"),
                              # 直连连不上时的自动兜底（check_relay_fallback）：开始经中转的时间、直连/中转开始不通的时间。
-                             ("relay_fb_since", "REAL"), ("relay_fb_wait", "REAL")):
+                             ("relay_fb_since", "REAL"), ("relay_fb_wait", "REAL"),
+                             # 语音加密（2026-12-12）：板子报的能力（dtls / none）、开关（NULL/1 = 开，0 = 关）。
+                             ("media_sec", "TEXT"), ("media_dtls", "INTEGER")):
             if column not in existing_device:
                 db.execute("ALTER TABLE device ADD COLUMN %s %s" % (column, kind))
         # 上网方式协议 v1（Air8000W 2.1.0 起）：新列、卡策略表。老设备不上报 network_api，不受影响。
@@ -5070,6 +5099,10 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                                 claim_code=claim_code_out,
                                 # 走 HTTPS 下发，不依赖 SIP：中继故障时也能把网关切回直连。
                                 sip_server=sip_target(sip_server_row) if sip_server_row else None)
+                sec_row = db.execute("SELECT media_sec, media_dtls, sip_server, sip_endpoint FROM device WHERE id=?",
+                                     (device,)).fetchone()
+                # 板子自己发起的呼叫（有人打进来）要不要用加密 offer；节点发来的 offer 板子照对方的来。
+                response["media_dtls"] = bool(sec_row and dtls_on(sec_row))
                 # 支持长连接的设备才带 net / link：节奏由服务器按网络类型决定，老设备不受影响。
                 net = data.get("net") if data.get("net") in device_link.LINK_POLICY else None
                 model = data.get("model")
@@ -5106,6 +5139,11 @@ def handler(path, token, device_token=None, voice_account=None, voice_root=None,
                         response["sip_auth"] = dict(username=sip_auth_row["sip_endpoint"],
                                                     password=sip_auth_row["sip_password"])
                 store_device_hardware(db, device, data)
+                # 板子新报了加密能力：先改节点配置（这一轮回给板子的 media_dtls 还是旧值，下一轮才开），
+                # 保证节点先能接加密 offer，板子后开始发。
+                if store_media_sec(db, device, data):
+                    db.commit()
+                    write_policy(path, voice_root, owner_id)
                 # 上网方式协议 v1：存状态，带上待执行命令 / 卡策略；这类设备不再走老的 wifi 下发。
                 sim_policy = net_mode.store_device_state(db, device, data)
                 if sim_policy:

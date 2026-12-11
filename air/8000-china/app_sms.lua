@@ -415,7 +415,8 @@ local function poll_once()
                      version=_G.VERSION, sip_user=(sip_up and cfg.SIP_USERNAME) or "",
                      ota_state=fskv.get("fota_state"),
                      wifi_rev=wifi_link.rev(), wifi_rssi=wifi_link.rssi(), cell_data=cell_guard.cell_allowed() and "on" or "off",
-                     claim_code_hash=crypto.sha256(claim_code()), bind_token=bind_token()}
+                     claim_code_hash=crypto.sha256(claim_code()), bind_token=bind_token(),
+                     media_sec=require("voice_bridge").media_sec()}
     for key, value in pairs(cell_guard.traffic()) do payload[key] = value end
     for key, value in pairs(net.report_fields()) do payload[key] = value end
     local response = request("poll", payload, POLL_TIMEOUT_MS)
@@ -492,6 +493,8 @@ local function poll_once()
             last_shown_code, last_shown_at = shown, now
         end
     end
+    -- 语音加密开关（主控按能力和节点配置决定）；老主控不带这个字段就不动。
+    if response.media_dtls ~= nil then require("voice_bridge").set_dtls_offer(response.media_dtls == true) end
     local command = response.command
     if type(command)~="table" then
         queue_wifi(response)

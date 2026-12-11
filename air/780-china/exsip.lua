@@ -182,7 +182,8 @@ local function start_voip_engine(session)
     -- 媒体网卡跟随 SIP 信令当前实际用的网卡；以前用的是 exsip.start 时定死的 g_config.adapter（4G），
     -- 结果走 USB 桥接时信令走电脑、语音仍走 4G（耗流量）。取不到再退回原值。
     local media_adapter = (sipclient and type(sipclient.adapter) == "function" and sipclient.adapter()) or g_current_adapter
-    log_info("start voip engine with adapter:", media_adapter, "remote:", session.remote_ip .. ":" .. session.remote_port)
+    log_info("start voip engine with adapter:", media_adapter, "remote:", session.remote_ip .. ":" .. session.remote_port,
+        "secure:", session.security and ("dtls-" .. tostring(session.secure_role)) or "no")
     local ok = voip.start({
         remote_ip = session.remote_ip,
         remote_port = tonumber(session.remote_port) or 10000,
@@ -198,7 +199,9 @@ local function start_voip_engine(session)
         -- adapter = session.adapter or (g_config and g_config.adapter) or socket.dft(),
         aec = true,
         aec_denoise =true,
-        aec_tail = 200
+        aec_tail = 200,
+        -- 语音加密（DTLS-SRTP）：SIP 层协商好才有，没有就是明文 RTP。
+        security = session.security
     })
 
     if ok then
@@ -898,6 +901,22 @@ end
 @usage
 exsip.version()
 ]]
+--[[
+主控下发的语音加密开关（只影响本机发起的 offer；对方发来的 offer 照对方的来）。
+@api exsip.set_dtls_offer(flag)
+]]
+function exsip.set_dtls_offer(flag)
+    if sipclient and type(sipclient.set_dtls_offer) == "function" then sipclient.set_dtls_offer(flag) end
+end
+
+--[[
+固件是否带语音加密（Air8000 有，780 没有）。
+@api exsip.dtls_capable()
+]]
+function exsip.dtls_capable()
+    return sipclient and type(sipclient.dtls_capable) == "function" and sipclient.dtls_capable() or false
+end
+
 function exsip.version()
     return "202607021200"
 end

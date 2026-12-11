@@ -256,6 +256,8 @@ struct VoiceHistory: Codable, Identifiable {
     private var media: CallMedia?
     /// 这通电话的音频是否由 CallKit 激活（否则要自己打开）。
     private var callKitAudio = false
+    /// 通话中的音频看门狗：发现本机不再发语音包就重启本地音频（见 startAudioWatchdog）。
+    private var audioWatchdog: Task<Void, Never>?
     private var record: VoiceHistory?
     private var foreground = true
     private var routeObserver: NSObjectProtocol?
@@ -837,6 +839,7 @@ struct VoiceHistory: Codable, Identifiable {
             }
         }
         CallKitManager.shared.reportConnected()
+        startAudioWatchdog()
         if record?.connected == nil {
             record?.connected = Date()
             let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
@@ -846,6 +849,37 @@ struct VoiceHistory: Codable, Identifiable {
         }
         if callStartedAt == nil { callStartedAt = record?.connected ?? Date() }
         syncAudioRoute()
+    }
+
+    /// 【2026-12-12】接来电后音频引擎卡死（连接、加密都通了，手机却一个语音包都不发、对方声音也放不出来）
+    /// 曾经连续几通都这样，只能重启 App 恢复。现在通话中每 2 秒看一次已发语音包数：连续 4 秒没涨就重启本地音频
+    /// （不动网络连接，电话不断；正常通话每秒 50 个包，静音时也照样发，不会误触发）。每通最多重启 3 次。
+    private func startAudioWatchdog() {
+        audioWatchdog?.cancel()
+        let current = call
+        audioWatchdog = Task { @MainActor [weak self] in
+            var last = -1, stalled = 0, restarts = 0
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            while !Task.isCancelled {
+                guard let self, self.call === current, self.hasCall, let media = self.media else { return }
+                if let sent = await media.packetsSent() {
+                    stalled = sent > last ? 0 : stalled + 1
+                    last = max(last, sent)
+                    if stalled >= 2 {
+                        guard restarts < 3 else {
+                            CallDebug.log("audio watchdog: still no packets after 3 restarts sent=\(sent)")
+                            return
+                        }
+                        restarts += 1
+                        CallDebug.log("audio watchdog: no packets for 4s sent=\(sent) restart #\(restarts)")
+                        await CallMedia.restartAudio()
+                        self.reapplySpeakerChoice()
+                        stalled = 0
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
     }
 
     private func callEnded(code: Int, reason: String) {
@@ -868,6 +902,7 @@ struct VoiceHistory: Codable, Identifiable {
             }
         } else { notice = "" }
         callStartedAt = nil
+        audioWatchdog?.cancel(); audioWatchdog = nil
         media?.close(); media = nil
         if !callKitAudio { CallMedia.disableAudio() }
         CallKitManager.shared.reportEnded()

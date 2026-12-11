@@ -52,6 +52,12 @@ def render_endpoints(endpoints):
                 raise ValueError('invalid media_address %r' % item.get('endpoint'))
             # 走中转线路（阿里云）的网关：SDP 里报中转 IP，板子的语音发往中转机，由它转给本节点。
             media_line = 'media_address=%s\n' % media if media else ''
+            # 语音加密：DTLS-SRTP，密钥在语音通道里协商，信令里只有证书指纹（旁听拿不到密钥）。
+            # optimistic：板子发来不加密的 offer 也接（切换过程中板子晚一步开时不断线）；
+            # 节点发给板子的 offer 一律要求加密，所以只给报了能力的板子开。
+            if item.get('dtls') is True:
+                media_line += ('media_encryption=dtls\nmedia_encryption_optimistic=yes\n'
+                               'dtls_verify=fingerprint\ndtls_setup=actpass\ndtls_auto_generate_cert=yes\n')
             name = item['endpoint']
             out.append(f'''
 [{name}]
