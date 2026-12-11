@@ -3,7 +3,7 @@
 -- Luatools 烧录时要在 main.lua 开头读到写死的 PROJECT 和 VERSION（否则报「合并失败」）；
 -- 真正用的 PROJECT 在下面按板型覆盖（远程升级靠它区分 780 和 8000 的升级包）。
 PROJECT = "simvoice_forwarder"
-VERSION = "2.4.26"
+VERSION = "2.4.27"
 
 -- 【业务出口守卫】必须最先安装：早于 sys、config 和任何可能缓存 socket/http 函数的模块（见 net_guard.lua）。
 -- Wi‑Fi / 桥接 / 4G 由 net_manager 选一条当业务出口；4G 按卡策略放行（见 sim_policy.lua）。

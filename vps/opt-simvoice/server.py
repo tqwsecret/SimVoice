@@ -855,7 +855,9 @@ def dtls_on(row):
         cap, want, server, endpoint = row["media_sec"], row["media_dtls"], row["sip_server"], row["sip_endpoint"]
     except (IndexError, KeyError):
         return False
-    return cap == "dtls" and want != 0 and bool(endpoint) and voice_route_of(server) != "us1"
+    # 2026-12-12 实测：节点（Asterisk 无 ICE）把 DTLS 握手回包发往板子 SDP 里的内网地址，经 NAT / 中转收不到，
+    # 通话无声。中转程序支持回包路由之前，只对手动打开（media_dtls=1）的板子开，默认关。
+    return cap == "dtls" and want == 1 and bool(endpoint) and voice_route_of(server) != "us1"
 
 
 def dtls_endpoints(db):

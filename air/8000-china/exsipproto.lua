@@ -562,9 +562,23 @@ end
 M.SECURE_TRANSPORT = "UDP/TLS/RTP/SAVP"
 local dtls_identity
 
+-- LuatOS 的内置库是 rotable，type(voip) 不是 "table"：直接取函数判断。
+local function voip_fn(name)
+    local ok, fn = pcall(function() return voip[name] end)
+    return ok and type(fn) == "function" and fn or nil
+end
+
 function M.dtls_capable()
-    return type(voip) == "table" and type(voip.securityCreate) == "function"
-        and type(voip.securitySetRemote) == "function" and type(voip.securityInfo) == "function"
+    return voip_fn("securityCreate") ~= nil and voip_fn("securitySetRemote") ~= nil and voip_fn("securityInfo") ~= nil
+end
+
+local capable_logged
+function M.log_capability()
+    if capable_logged then return end
+    capable_logged = true
+    log_info("sec", "voip type", type(voip), "create", tostring(voip_fn("securityCreate") ~= nil),
+        "remote", tostring(voip_fn("securitySetRemote") ~= nil), "info", tostring(voip_fn("securityInfo") ~= nil),
+        "identity", tostring(voip_fn("securityIdentity") ~= nil))
 end
 
 -- 每通电话一份本地 DTLS 句柄（证书整机复用）；同一 call_id 重发 SDP 时沿用。
@@ -575,7 +589,7 @@ function M.local_security(state, call_id)
     if sec and sec.call_id == call_id then return sec end
     media.sec = nil
     if not M.dtls_capable() then return nil end
-    if not dtls_identity and type(voip.securityIdentity) == "function" then
+    if not dtls_identity and voip_fn("securityIdentity") then
         local ok, identity = pcall(voip.securityIdentity)
         if ok and identity then dtls_identity = identity end
     end

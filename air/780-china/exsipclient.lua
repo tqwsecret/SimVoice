@@ -2495,6 +2495,7 @@ function M.set_dtls_offer(flag)
 end
 
 function M.dtls_capable()
+    proto.log_capability()
     return proto.dtls_capable()
 end
 

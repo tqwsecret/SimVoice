@@ -914,7 +914,12 @@ end
 @api exsip.dtls_capable()
 ]]
 function exsip.dtls_capable()
-    return sipclient and type(sipclient.dtls_capable) == "function" and sipclient.dtls_capable() or false
+    local client = sipclient
+    if not client then
+        local ok, mod = pcall(require, "exsipclient")
+        client = ok and mod or nil
+    end
+    return client ~= nil and type(client.dtls_capable) == "function" and client.dtls_capable() or false
 end
 
 function exsip.version()

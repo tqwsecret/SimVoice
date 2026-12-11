@@ -16,7 +16,8 @@ class MediaDtlsTest(unittest.TestCase):
         hk = server.VOICE_ROUTES.get("hk") or [h for n, h in server.VOICE_ROUTES.items() if n != "us1"][0]
         us1 = server.VOICE_ROUTES["us1"]
         self.db.executemany("INSERT INTO device VALUES(?,?,?,?,?)", [
-            (1, "dtls", None, hk, "1101"),      # 开
+            (1, "dtls", 1, hk, "1101"),         # 手动开了
+            (7, "dtls", None, hk, "1107"),      # 默认关
             (2, "none", None, hk, "1102"),      # 固件不支持
             (3, None, None, hk, "1103"),        # 老固件没报
             (4, "dtls", 0, hk, "1104"),         # 手动关了
@@ -31,7 +32,7 @@ class MediaDtlsTest(unittest.TestCase):
         self.assertFalse(server.store_media_sec(self.db, 2, {"media_sec": "dtls"}))
         self.assertFalse(server.store_media_sec(self.db, 2, {"media_sec": "bogus"}))
         self.assertFalse(server.store_media_sec(self.db, 3, {}))
-        self.assertEqual(server.dtls_endpoints(self.db), ["1101", "1102"])
+        self.assertEqual(server.dtls_endpoints(self.db), ["1101"])   # 报了能力也默认不开
 
     def test_node_render(self):
         base = dict(endpoint="1101", username="1101", password="x" * 12, dtmf_mode="info")
