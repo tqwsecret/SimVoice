@@ -231,11 +231,32 @@ RELAY_ALIVE = {}     # owner_id → 上次巡检时是否在线（只用来发�
 RELAY_LOCK = threading.Lock()
 
 
-def relay_of(owner):
+# 【2026-12-12】管理员账号登录的中转机是「公用中转」：其他账号自己没有中转机时，他们的板子也能勾「经中转」，
+# 走管理员这台（对照表里一并列出）。账号自己登录了中转机时仍优先用自己的。
+def _shared_relay_owner():
+    with RELAY_LOCK:
+        for owner, info in RELAYS.items():
+            if info.get("shared"):
+                return owner
+    return None
+
+
+def relay_owner(owner):
+    """这个账号的板子实际用哪个账号的中转机：自己的优先，没有就用管理员的公用中转；都没有返回 None。"""
     if owner is None:
         return None
     with RELAY_LOCK:
-        info = RELAYS.get(int(owner))
+        if int(owner) in RELAYS:
+            return int(owner)
+    return _shared_relay_owner()
+
+
+def relay_of(owner):
+    key = relay_owner(owner)
+    if key is None:
+        return None
+    with RELAY_LOCK:
+        info = RELAYS.get(key)
         return dict(info) if info else None
 
 
@@ -252,26 +273,31 @@ def relay_hosts():
 
 def relay_load(db):
     """从 relay 表恢复进程内镜像（启动时）。"""
-    rows = db.execute("SELECT owner_id, host, seen, name, version FROM relay").fetchall()
+    rows = db.execute("SELECT r.owner_id, r.host, r.seen, r.name, r.version, u.role FROM relay r "
+                      "LEFT JOIN users u ON u.id=r.owner_id").fetchall()
     with RELAY_LOCK:
         RELAYS.clear()
         for row in rows:
             RELAYS[int(row["owner_id"])] = dict(host=row["host"], seen=row["seen"] or 0.0,
-                                                name=row["name"] or "", version=row["version"] or "")
+                                                name=row["name"] or "", version=row["version"] or "",
+                                                shared=row["role"] == "admin")
 
 
 def relay_register(db, owner, host, name="", version="", now=None):
     """中转机来拿对照表：登记 / 更新它的地址和心跳。返回是否要重写节点策略（新登记、换了 IP、刚从掉线恢复）。"""
     now = time.time() if now is None else now
     owner = int(owner)
-    old = relay_of(owner)
-    was_alive = relay_alive(owner, now)
+    with RELAY_LOCK:
+        old = dict(RELAYS[owner]) if owner in RELAYS else None
+    was_alive = bool(old) and now - (old["seen"] or 0) < RELAY_DOWN_AFTER
+    role = db.execute("SELECT role FROM users WHERE id=?", (owner,)).fetchone()
+    shared = bool(role) and role["role"] == "admin"
     name, version = str(name or "")[:40], str(version or "")[:20]
     db.execute("INSERT INTO relay(owner_id,host,seen,name,version) VALUES(?,?,?,?,?) ON CONFLICT(owner_id) DO UPDATE SET "
                "host=excluded.host,seen=excluded.seen,name=excluded.name,version=excluded.version",
                (owner, host, now, name, version))
     with RELAY_LOCK:
-        RELAYS[owner] = dict(host=host, seen=now, name=name, version=version)
+        RELAYS[owner] = dict(host=host, seen=now, name=name, version=version, shared=shared)
         RELAY_ALIVE[owner] = True
     return not was_alive or not old or old["host"] != host
 
@@ -486,8 +512,10 @@ def relay_endpoints(db):
 def relay_map(db, owner):
     """给中转机的对照表：这个账号勾了中转的网关端点（SIP 用户名）→ 它选的节点；以及全部节点。不含任何密码。"""
     endpoints = {}
-    for row in db.execute("SELECT id, name, sip_endpoint, sip_server FROM device "
-                          "WHERE sip_endpoint IS NOT NULL AND (voice_relay=1 OR relay_fb_since IS NOT NULL) AND owner_id=?", (int(owner),)):
+    for row in db.execute("SELECT id, name, sip_endpoint, sip_server, owner_id FROM device "
+                          "WHERE sip_endpoint IS NOT NULL AND (voice_relay=1 OR relay_fb_since IS NOT NULL)"):
+        if relay_owner(row["owner_id"]) != int(owner):
+            continue   # 别的中转机负责（或没有中转机）
         endpoints[row["sip_endpoint"]] = dict(node=VOICE_ROUTES[voice_route_of(row["sip_server"])],
                                               route=voice_route_of(row["sip_server"]),
                                               name=row["name"] or ("SIM%d" % row["id"]))
