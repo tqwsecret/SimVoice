@@ -18,7 +18,6 @@ enum SiteConfig {
     static let privacyEmail = value("SimVoicePrivacyEmail")
     static let sipPort = Int(value("SimVoiceSipPort")) ?? 5080
     /// 是否允许后台静音音频保活。App Store 构建为 false（审核 2.5.4），这时后台来电只靠 VoIP 推送。
-    static let backgroundKeepAlive = value("SimVoiceBackgroundKeepAlive") == "YES"
 }
 
 /// 通话凭据：账号的 WebRTC 端点（服务器 /v1/voice/account 的 web 字段）。
@@ -203,10 +202,6 @@ struct VoiceHistory: Codable, Identifiable {
     @Published private(set) var configured = false
     @Published private(set) var registered = false
     @Published private(set) var registrationText = "尚未启用通话"
-    // 由 App 的「后台保持运行」开关同步过来。
-    // false：退到后台就注销 SIP，后台/锁屏来电靠 VoIP 推送唤醒后再注册。
-    // true：退到后台**不**注销——音频保活让 App 一直活着，注册一直有效，来电可以实时进来。
-    var keepRegisteredInBackground = false
     /// SIM 的 MCC（IMSI 前 3 位），由 App 从 /v1/status 的 sim_mcc 同步进来。
     /// 拨号不带「+」时用它查国家码（照手机规则）；nil = 还没识别出来，这时只接受带 + 的号码。
     var simMCC: String?
@@ -617,7 +612,7 @@ struct VoiceHistory: Codable, Identifiable {
         }
         configured = true
         registrationText = "正在连接通话网关"
-        if foreground || keepRegisteredInBackground || pushIncoming != nil { setRegistration(true) }
+        if foreground || pushIncoming != nil { setRegistration(true) }
     }
 
     /// 通话状态只看主节点：别的节点注册失败不影响拨号状态显示。
@@ -651,7 +646,7 @@ struct VoiceHistory: Codable, Identifiable {
         if foreground {
             setRegistration(true)
             finishBackgroundTask()
-        } else if keepRegisteredInBackground || pushIncoming != nil || hasCall {
+        } else if pushIncoming != nil || hasCall {
             // 推送来电正在进来或通话中：保持连接。
             setRegistration(true)
         } else {
@@ -833,7 +828,7 @@ struct VoiceHistory: Codable, Identifiable {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 guard let self, self.call === current, self.hasCall, !CallMedia.audioActive else { return }
-                CallDebug.log("callkit never activated audio; enabling ourselves")
+                CallDebug.log("callkit never activated audio; enabling ourselves \(CallKitManager.shared.describeCalls())")
                 CallMedia.enableAudioWithoutCallKit()
                 self.reapplySpeakerChoice()
             }
@@ -912,8 +907,8 @@ struct VoiceHistory: Codable, Identifiable {
         // 顺手清掉推送那一路留下的状态（否则下一次来电会被误判成重复）。
         pushIncoming = nil; pushAnswered = false; pushTimeout?.cancel(); pushTimeout = nil
         pushAnswerWait?.cancel(); pushAnswerWait = nil; pushWaiting = false
-        // 通话中退到了后台、又不保活：结束后把注册也停掉。
-        if !foreground && !keepRegisteredInBackground { setRegistration(false) }
+        // 通话中退到了后台：结束后把注册也停掉（后台来电靠 VoIP 推送唤醒）。
+        if !foreground { setRegistration(false) }
     }
 
     private func applyMuted(_ value: Bool) {
@@ -2288,6 +2283,7 @@ final class CallKitManager: NSObject {
 
     private let provider: CXProvider
     private let controller = CXCallController()
+    private var audioObservers: [NSObjectProtocol] = []
     private var callID = UUID()
     private var isIncoming = false
     private var systemAnswered = false
@@ -2306,6 +2302,40 @@ final class CallKitManager: NSObject {
         provider = CXProvider(configuration: config)
         super.init()
         provider.setDelegate(self, queue: .main)
+        observeAudioSession()
+    }
+
+    /// 【排查】接来电整通无声时 CallKit 没回 didActivate：记下系统打断、路由变化、媒体服务重置，
+    /// 以及 CallKit 当时登记的通话状态，下次出现能看出是谁占了音频 / CallKit 认不认这通。
+    private func observeAudioSession() {
+        let center = NotificationCenter.default
+        let session = AVAudioSession.sharedInstance()
+        audioObservers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { note in
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            let reason = note.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt
+            CallDebug.log("audio interruption \(type == .began ? "began" : type == .ended ? "ended" : "?") reason=\(reason.map(String.init) ?? "-")")
+        })
+        audioObservers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { note in
+            let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            let outputs = session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
+            CallDebug.log("audio route change reason=\(reason.map(String.init) ?? "-") outputs=\(outputs) category=\(session.category.rawValue)")
+        })
+        audioObservers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: session, queue: .main) { _ in
+            CallDebug.log("audio media services were reset")
+        })
+    }
+
+    /// 【排查】CallKit 当前登记的通话：数量、是不是这一通、接通 / 挂断状态。
+    func describeCalls() -> String {
+        let calls = controller.callObserver.calls
+        if calls.isEmpty { return "callkit calls=0 reported=\(reported)" }
+        return "callkit calls=\(calls.count) reported=\(reported) " + calls.map {
+            "[mine=\($0.uuid == callID) out=\($0.isOutgoing) connected=\($0.hasConnected) ended=\($0.hasEnded) hold=\($0.isOnHold)]"
+        }.joined(separator: " ")
+    }
+
+    func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) {
+        CallDebug.log("callkit action timed out \(type(of: action))")
     }
 
     /// 去电：先让系统显示「正在呼叫」；系统批准后回调 onStart，由 VoiceEngine 真正发起 SIP 呼叫。
@@ -2411,7 +2441,6 @@ extension CallKitManager: CXProviderDelegate {
     }
 
     func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
-        MainActor.assumeIsolated { BackgroundKeeper.shared.stop() }   // delegate 队列是 .main
         CallMedia.prepareForCallKit()
         provider.reportOutgoingCall(with: action.callUUID, startedConnectingAt: Date())
         action.fulfill()
@@ -2419,9 +2448,10 @@ extension CallKitManager: CXProviderDelegate {
     }
 
     func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
-        // 必须在 fulfill 之前：保活的静音播放让出会话，类别设成通话，CallKit 才会激活音频。
-        MainActor.assumeIsolated { BackgroundKeeper.shared.stop() }   // delegate 队列是 .main
+        // fulfill 之前先把类别设成通话（苹果建议的顺序）。
         CallMedia.prepareForCallKit()
+        let session = AVAudioSession.sharedInstance()
+        CallDebug.log("callkit answer action mine=\(action.callUUID == callID) otherAudio=\(session.isOtherAudioPlaying) appState=\(UIApplication.shared.applicationState.rawValue) protected=\(UIApplication.shared.isProtectedDataAvailable)")
         action.fulfill()
         systemAnswered = true
         if suppressNextAnswer { suppressNextAnswer = false; return }

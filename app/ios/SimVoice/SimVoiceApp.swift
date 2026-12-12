@@ -2116,46 +2116,6 @@ private final class NotificationPresenter: NSObject, UNUserNotificationCenterDel
     }
 }
 
-@MainActor final class BackgroundKeeper {
-    static let shared = BackgroundKeeper()
-    private var player: AVAudioPlayer?
-    private(set) var running = false
-    private init() {}
-    /// 开始保活（只在“已退到后台 + 没有通话 + 开关打开”时才调用）
-    func start() {
-        guard SiteConfig.backgroundKeepAlive, !running else { return }
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try session.setActive(true)
-            let player = try AVAudioPlayer(data: Self.silentWav())
-            player.numberOfLoops = -1     // 无限循环
-            player.volume = 0
-            guard player.play() else { try? session.setActive(false); return }
-            self.player = player
-            running = true
-        } catch { running = false }
-    }
-    /// 停止保活并让出音频会话（通话前必须调用）
-    func stop() {
-        player?.stop(); player = nil
-        running = false
-    }
-    private static func silentWav() -> Data {
-        let sampleRate = 8000, dataSize = 8000 * 2
-        var d = Data()
-        func put(_ s: String) { d.append(contentsOf: Array(s.utf8)) }
-        func put32(_ v: Int) { var x = UInt32(v).littleEndian; withUnsafeBytes(of: &x) { d.append(contentsOf: $0) } }
-        func put16(_ v: Int) { var x = UInt16(v).littleEndian; withUnsafeBytes(of: &x) { d.append(contentsOf: $0) } }
-        put("RIFF"); put32(36 + dataSize); put("WAVE")
-        put("fmt "); put32(16); put16(1); put16(1)
-        put32(sampleRate); put32(sampleRate * 2); put16(2); put16(16)
-        put("data"); put32(dataSize)
-        d.append(Data(repeating: 0, count: dataSize))
-        return d
-    }
-}
-
 /// 服务器回给 App 的配置视图：这里只给掩码。完整 Token 只在用户点「复制」时单独请求。
 struct TelegramConfig: Codable {
     var enabled: Bool
@@ -2329,14 +2289,6 @@ struct Preferences: Codable {
     @Published var routeTestFailed: Set<Int> = []
     // 哪张卡点了重启、从什么时候开始：重启期间显示「正在重启」而不是红色离线。
     @Published var rebootStarted: [Int: Date] = [:]
-    // 构建不允许保活（App Store 版）时恒为 false，开关也不显示。
-    @Published var keepAlive = SiteConfig.backgroundKeepAlive
-        && (UserDefaults.standard.object(forKey:"backgroundKeepAlive") as? Bool ?? true) {
-        didSet {
-            if keepAlive && !SiteConfig.backgroundKeepAlive { keepAlive = false; return }
-            UserDefaults.standard.set(keepAlive, forKey:"backgroundKeepAlive")
-        }
-    }
     @Published var notice = ""
     /// 登录/注册页自己的错误提示（和主界面的 notice 分开，免得登录页一打开就显示「尚未连接服务端」）。
     @Published var authNotice = ""
@@ -3966,7 +3918,6 @@ struct Preferences: Codable {
                 await store.autoLoginIfNeeded()
                 // 开关开着时，退到后台也不再注销 SIP 注册：
                 // 音频保活让 App 一直活着，注册就一直有效，来电可以实时进来（而不是等回前台才重连）。
-                voice.keepRegisteredInBackground = store.keepAlive
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 300_000_000)
                     if !store.token.isEmpty { voice.restoreOnFirstActive() }
@@ -3999,25 +3950,14 @@ struct Preferences: Codable {
                 voice.sceneChanged(phase)
                 if phase == .background {
                     SimVoiceApp.scheduleRefresh()
-                    if store.keepAlive && !voice.hasCall { BackgroundKeeper.shared.start() }
                 }
                 if phase == .active {
                     reloadAfterUnlock()
-                    BackgroundKeeper.shared.stop()
                     Task { await store.syncQuietTimeZone() }
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
                 reloadAfterUnlock()
-            }
-            .onChange(of: voice.hasCall) { onCall in
-                if onCall { BackgroundKeeper.shared.stop() }
-                else if scenePhase == .background && store.keepAlive { BackgroundKeeper.shared.start() }
-            }
-            .onChange(of: store.keepAlive) { on in
-                voice.keepRegisteredInBackground = on
-                if !on { BackgroundKeeper.shared.stop() }
-                else if scenePhase == .background && !voice.hasCall { BackgroundKeeper.shared.start() }
             }
             .fullScreenCover(isPresented: Binding(get: { voice.hasCall || voice.pushWaiting }, set: { _ in })) {
                 ActiveCallView().environmentObject(voice).tint(Color("AccentColor"))
@@ -5513,9 +5453,6 @@ struct SettingsView: View {
                                 .foregroundStyle(notifier.authorized ? Color.green : Color.orange)
                         }
                     }.buttonStyle(.plain)
-                    if SiteConfig.backgroundKeepAlive {
-                        Toggle(lang.t("后台刷新"), isOn: $store.keepAlive)
-                    }
                     Toggle(lang.t("新短信与转写完成时通知 App"), isOn: $store.settings.notify_app)
                     // 这个设置只决定服务器上的录音留多久；
                     // 已经同步到本机的录音不受影响（一直留在 App 里）。

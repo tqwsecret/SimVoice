@@ -221,10 +221,12 @@ final class CallMedia: NSObject, RTCPeerConnectionDelegate {
         try? await Task.sleep(nanoseconds: 300_000_000)
         if !audioActive {
             rtc.lockForConfiguration()
-            try? rtc.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP])
-            try? rtc.setActive(true)
+            do {
+                try rtc.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP])
+                try rtc.setActive(true)
+                audioActive = true     // 只有真的激活成功才算（以前失败了也标成已激活，日志会误导）
+            } catch { CallDebug.log("audio restart activate failed \(error)") }
             rtc.unlockForConfiguration()
-            audioActive = true
         }
         rtc.isAudioEnabled = true
     }

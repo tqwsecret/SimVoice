@@ -54,8 +54,6 @@
   "node_sync_ssh": "xdnode@voip.example.test",
   "ios": {
     "bundle_id": "org.example.simvoice",
-    // 后台静音音频保活（来电实时进来）。App Store 不允许，上架构建必须是 false；自用 / Ad Hoc 可开
-    "background_keepalive": false,
     "team_id": ""
   },
   "bridge": {

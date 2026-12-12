@@ -110,7 +110,6 @@ def xcconfig(config):
         "SIMVOICE_PRIVACY_EMAIL = %s" % config["site"]["privacy_email"],
         "SIMVOICE_SIP_PORT = %s" % config["ports"]["sip"],
         # 后台静音音频保活：App Store 审核 2.5.4 不允许，上架构建必须为 NO
-        "SIMVOICE_BACKGROUND_KEEPALIVE = %s" % ("YES" if config["ios"].get("background_keepalive") else "NO"),
         "",
     ])
 

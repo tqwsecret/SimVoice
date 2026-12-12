@@ -18,8 +18,6 @@
 	<string>$(SIMVOICE_PRIVACY_EMAIL)</string>
 	<key>SimVoiceSipPort</key>
 	<string>$(SIMVOICE_SIP_PORT)</string>
-	<key>SimVoiceBackgroundKeepAlive</key>
-	<string>$(SIMVOICE_BACKGROUND_KEEPALIVE)</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<!-- 配网向导访问板子热点上的 http://192.168.4.1（只在局域网，不对外放开明文 HTTP） -->
