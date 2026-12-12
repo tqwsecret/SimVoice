@@ -2343,6 +2343,7 @@ final class CallKitManager: NSObject {
         update.supportsUngrouping = false
         update.supportsDTMF = true
         update.hasVideo = false
+        CallMedia.prepareForCallKit()
         provider.reportNewIncomingCall(with: callID, update: update) { [weak self] error in
             guard let self else { return }
             CallDebug.log("callkit incoming error=\(error.map { "\($0)" } ?? "none")")
@@ -2410,12 +2411,17 @@ extension CallKitManager: CXProviderDelegate {
     }
 
     func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
+        MainActor.assumeIsolated { BackgroundKeeper.shared.stop() }   // delegate 队列是 .main
+        CallMedia.prepareForCallKit()
         provider.reportOutgoingCall(with: action.callUUID, startedConnectingAt: Date())
         action.fulfill()
         onStart?(action.handle.value)
     }
 
     func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
+        // 必须在 fulfill 之前：保活的静音播放让出会话，类别设成通话，CallKit 才会激活音频。
+        MainActor.assumeIsolated { BackgroundKeeper.shared.stop() }   // delegate 队列是 .main
+        CallMedia.prepareForCallKit()
         action.fulfill()
         systemAnswered = true
         if suppressNextAnswer { suppressNextAnswer = false; return }

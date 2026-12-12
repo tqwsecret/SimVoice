@@ -63,6 +63,20 @@ final class CallMedia: NSObject, RTCPeerConnectionDelegate {
         }
     }
 
+    /// CallKit 接听 / 拨出之前先把类别设成通话：苹果要求在 fulfill 之前就配好，
+    /// 否则锁屏被推送唤起的新进程（类别还是默认 SoloAmbient）CallKit 不会 didActivate，整通无声。
+    /// 只设类别不 setActive（后台不允许，激活交给 CallKit）。
+    static func prepareForCallKit() {
+        _ = factory
+        let rtc = RTCAudioSession.sharedInstance()
+        rtc.lockForConfiguration()
+        do {
+            try rtc.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP])
+        } catch { CallDebug.log("audio prepare category failed \(error)") }
+        rtc.unlockForConfiguration()
+        CallDebug.log("audio prepared category=\(AVAudioSession.sharedInstance().category.rawValue)")
+    }
+
     /// 系统通话界面不可用（例如被地区禁用）时，自己打开音频。
     static func enableAudioWithoutCallKit() {
         _ = factory
