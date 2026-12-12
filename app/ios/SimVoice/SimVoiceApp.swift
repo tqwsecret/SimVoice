@@ -693,17 +693,28 @@ private enum Credentials {
     static func query(_ account: String, service: String = apiService) -> [String: Any] {
         [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:service, kSecAttrAccount as String:account]
     }
+    /// 上一次读取是否因为手机锁着（Keychain 不可读）而失败。
+    /// 锁屏时被 VoIP 推送 / 后台刷新唤起的进程读不到 token，不能当成「没登录」。
+    private(set) static var lastReadLocked = false
     static func read(_ account: String, service: String = apiService) -> String {
         var q = query(account, service: service)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return "" }
+        let status = SecItemCopyMatching(q as CFDictionary, &result)
+        lastReadLocked = status == errSecInteractionNotAllowed
+        guard status == errSecSuccess, let data = result as? Data else { return "" }
         return String(data:data, encoding:.utf8) ?? ""
+    }
+    /// 旧版本存成「仅解锁时可读」：锁屏被唤起时读不到，App 回前台就显示登录页。
+    /// 改成「首次解锁后可读」（和语音凭据一致），旧条目读到时顺手迁移。
+    static func migrateAccessibility(_ account: String, service: String = apiService) {
+        let attrs: [String:Any] = [kSecAttrAccessible as String:kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        SecItemUpdate(query(account, service: service) as CFDictionary, attrs as CFDictionary)
     }
     static func save(_ token: String, account: String, service: String = apiService) -> Bool {
         let q = query(account, service: service)
-        let attrs: [String:Any] = [kSecValueData as String:Data(token.utf8), kSecAttrAccessible as String:kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        let attrs: [String:Any] = [kSecValueData as String:Data(token.utf8), kSecAttrAccessible as String:kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         let update = SecItemUpdate(q as CFDictionary, attrs as CFDictionary)
         if update == errSecItemNotFound { return SecItemAdd(q.merging(attrs) { _, new in new } as CFDictionary, nil) == errSecSuccess }
         return update == errSecSuccess
@@ -725,6 +736,7 @@ private enum SavedLoginStore {
     static func load() -> SavedLogin? {
         let raw = Credentials.read(account, service: Credentials.loginService)
         guard !raw.isEmpty, let data = raw.data(using: .utf8) else { return nil }
+        Credentials.migrateAccessibility(account, service: Credentials.loginService)
         return try? JSONDecoder().decode(SavedLogin.self, from: data)
     }
     static func save(_ login: SavedLogin) {
@@ -2230,6 +2242,23 @@ struct Preferences: Codable {
     }
     /// 每次启动只自动登录一次，密码被改过时不会反复重试。
     private var autoLoginTried = false
+    /// 启动时手机锁着、token 没读出来：解锁 / 回前台时要重新读一次，不能直接显示登录页。
+    private var tokenReadLocked = false
+
+    /// 锁屏时被推送唤起的进程，token 读不到；解锁回前台时重新读。
+    func reloadCredentialsIfLocked() {
+        guard tokenReadLocked, token.isEmpty else { return }
+        let saved = Credentials.read(address)
+        if Credentials.lastReadLocked { return }   // 还锁着，下次再来
+        tokenReadLocked = false
+        if !saved.isEmpty {
+            token = saved
+            Credentials.migrateAccessibility(address)
+            notice = ""
+        } else {
+            Task { await autoLoginIfNeeded() }
+        }
+    }
     /// 已申请注销时的计划删除时间；nil = 没有申请。
     @Published var deletionPurgeAt: Date? = {
         let saved = UserDefaults.standard.double(forKey: "deletionPurgeAt")
@@ -2331,6 +2360,8 @@ struct Preferences: Codable {
             address = updated
         }
         token = Credentials.read(address)
+        tokenReadLocked = Credentials.lastReadLocked
+        if !token.isEmpty { Credentials.migrateAccessibility(address) }
         #if targetEnvironment(simulator)
         // App Store 截图用：模拟器里可以用固定 token 直接进主界面，配合本地缓存出图。
         if token.isEmpty, let demoToken = ProcessInfo.processInfo.environment["SIMVOICE_DEMO_TOKEN"] {
@@ -3316,7 +3347,8 @@ struct Preferences: Codable {
     /// 启动时 token 为空（换签名装包、Keychain 被清、服务端会话失效）就静默重登一次。
     /// 每次启动最多试一次：密码被改过时只失败一次，不会反复重试。
     func autoLoginIfNeeded() async {
-        guard token.isEmpty, !autoLoginTried else { return }
+        // 手机锁着时 Keychain 读不到，等解锁回前台由 reloadCredentialsIfLocked 再来。
+        guard token.isEmpty, !autoLoginTried, !tokenReadLocked else { return }
         autoLoginTried = true
         guard rememberPassword, let saved = SavedLoginStore.load() else { return }
         await login(email: saved.email, password: saved.password, address: address)
@@ -3855,6 +3887,13 @@ struct Preferences: Codable {
     @StateObject private var lang = LanguageManager.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var lastProvisionTry = Date.distantPast
+
+    /// 锁屏时被唤起、token 没读出来的进程：解锁 / 回前台后补读，并恢复通话注册。
+    private func reloadAfterUnlock() {
+        let wasEmpty = store.token.isEmpty
+        store.reloadCredentialsIfLocked()
+        if wasEmpty, !store.token.isEmpty { voice.restoreOnFirstActive() }
+    }
     // 当前选中的页签，以及「按网关能力算出来的可见页签」。
     // App Store 截图用：可以用环境变量直接打开某一页签（Release 包行为不变）。
     @State private var tab = ProcessInfo.processInfo.environment["SIMVOICE_DEMO_TAB"].flatMap(Int.init) ?? 0
@@ -3963,9 +4002,13 @@ struct Preferences: Codable {
                     if store.keepAlive && !voice.hasCall { BackgroundKeeper.shared.start() }
                 }
                 if phase == .active {
+                    reloadAfterUnlock()
                     BackgroundKeeper.shared.stop()
                     Task { await store.syncQuietTimeZone() }
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                reloadAfterUnlock()
             }
             .onChange(of: voice.hasCall) { onCall in
                 if onCall { BackgroundKeeper.shared.stop() }
